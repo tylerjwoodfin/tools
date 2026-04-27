@@ -134,6 +134,16 @@ def _get_git_token(cab):
     )
 
 
+def _gitea_https_git_host(canonical_host: str) -> str:
+    """
+    Browser / ROOT_URL uses git.tyler.cloud (Authentik proxy).
+    Git smart HTTP must use git-http.tyler.cloud (tunnel → Gitea directly).
+    """
+    if canonical_host == "git.tyler.cloud":
+        return "git-http.tyler.cloud"
+    return canonical_host
+
+
 def _configure_https_credentials(cab, host, git_token):
     """Configure git credential helper and write credentials file."""
     # Configure credential helper for HTTPS if not already configured
@@ -236,7 +246,8 @@ def _ensure_ssh_remote(cab, remote_name="origin"):
                 # If host is git.tyler.cloud (behind Cloudflare Tunnel), convert to HTTPS
                 if host == "git.tyler.cloud":
                     git_token = _get_git_token(cab)
-                    https_url = _convert_to_https_url(cab, host, path, git_token)
+                    git_host = _gitea_https_git_host(host)
+                    https_url = _convert_to_https_url(cab, git_host, path, git_token)
 
                     subprocess.run(
                         ["git", "remote", "set-url", remote_name, https_url],
@@ -254,7 +265,7 @@ def _ensure_ssh_remote(cab, remote_name="origin"):
                         level="info",
                     )
 
-                    _configure_https_credentials(cab, host, git_token)
+                    _configure_https_credentials(cab, git_host, git_token)
                     return True
 
                 # For other hosts, check if port needs to be added
@@ -287,7 +298,8 @@ def _ensure_ssh_remote(cab, remote_name="origin"):
                 # If host is git.tyler.cloud, convert to HTTPS
                 if host == "git.tyler.cloud":
                     git_token = _get_git_token(cab)
-                    https_url = _convert_to_https_url(cab, host, path, git_token)
+                    git_host = _gitea_https_git_host(host)
+                    https_url = _convert_to_https_url(cab, git_host, path, git_token)
 
                     subprocess.run(
                         ["git", "remote", "set-url", remote_name, https_url],
@@ -305,7 +317,7 @@ def _ensure_ssh_remote(cab, remote_name="origin"):
                         level="info",
                     )
 
-                    _configure_https_credentials(cab, host, git_token)
+                    _configure_https_credentials(cab, git_host, git_token)
                     return True
 
                 # For other hosts, convert to ssh:// format if port is configured
@@ -346,18 +358,47 @@ def _ensure_ssh_remote(cab, remote_name="origin"):
 
                 # Check if host is behind Cloudflare Tunnel (SSH won't work)
                 # git.tyler.cloud uses Cloudflare Tunnel which only supports HTTP/HTTPS
-                if host == "git.tyler.cloud":
-                    # Check if token is already in URL
-                    if "@" in current_url and "oauth2:" in current_url:
-                        # Token already embedded, keep as-is
-                        cab.log("Token already embedded in HTTPS URL", level="debug")
+                if host in ("git.tyler.cloud", "git-http.tyler.cloud"):
+                    git_host = _gitea_https_git_host(host)
+                    git_token = _get_git_token(cab)
+                    if git_token:
+                        # Always rebuild URL from Cabinet so rotating the token there
+                        # updates the remote (embedded oauth2 URLs used to be kept forever).
+                        https_url = _convert_to_https_url(cab, git_host, path, git_token)
+                        if https_url != current_url:
+                            subprocess.run(
+                                ["git", "remote", "set-url", remote_name, https_url],
+                                capture_output=True,
+                                text=True,
+                                check=True,
+                            )
+                            log_url = (
+                                https_url.rsplit("@", maxsplit=1)[-1]
+                                if "@" in https_url
+                                else https_url
+                            )
+                            cab.log(
+                                f"Updated HTTPS URL for Cloudflare Tunnel host: {log_url}",
+                                level="info",
+                            )
+                        else:
+                            cab.log(
+                                "git.tyler.cloud remote URL matches Cabinet token",
+                                level="debug",
+                            )
+                        _configure_https_credentials(cab, git_host, git_token)
                         return True
 
-                    git_token = _get_git_token(cab)
-                    https_url = _convert_to_https_url(cab, host, path, git_token)
+                    # No Cabinet token: keep existing embed-only URL if present
+                    if "@" in current_url and "oauth2:" in current_url:
+                        cab.log(
+                            "HTTPS URL has embedded oauth2 token but Cabinet has no "
+                            "keys/gitea/token; cannot refresh remote",
+                            level="debug",
+                        )
+                        return True
 
-                    # Always update URL to ensure it's correct
-                    # (even if same, ensures token is embedded)
+                    https_url = _convert_to_https_url(cab, git_host, path, None)
                     subprocess.run(
                         ["git", "remote", "set-url", remote_name, https_url],
                         capture_output=True,
@@ -373,8 +414,6 @@ def _ensure_ssh_remote(cab, remote_name="origin"):
                         f"Set HTTPS URL for Cloudflare Tunnel host: {log_url}",
                         level="info",
                     )
-
-                    _configure_https_credentials(cab, host, git_token)
                     return True
 
                 # For other hosts, convert to SSH if port is configured
@@ -814,9 +853,15 @@ def update_backend_repo():
             return False
 
         if fetch_result.returncode != 0:
-            cab.log(
-                f"✗ Failed to fetch from origin: {fetch_result.stderr}", level="error"
-            )
+            err = (fetch_result.stderr or "").strip()
+            cab.log(f"✗ Failed to fetch from origin: {err}", level="error")
+            if "redirection" in err.lower() or "auth.tyler.cloud" in err:
+                cab.log(
+                    "Git HTTPS hit the Authentik proxy (wrong host or bad token). "
+                    "Remotes should use git-http.tyler.cloud; set a valid PAT in "
+                    "Cabinet at keys/gitea/token, then re-run.",
+                    level="error",
+                )
             return False
 
         # Switch to main branch
