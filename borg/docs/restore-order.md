@@ -19,8 +19,8 @@ Dependencies matter: tunnels, databases, and auth before apps that rely on them.
 
 ## Phase 2 — Host-level secrets and scheduling
 
-1. Restore `/etc/cloudflared/` from staged `etc-cloudflared/` **or** follow `~/git/cloudflared-setup/restore-tunnels.sh` (may need Cloudflare re-login).
-2. Enable cloudflared systemd units from `cloudflared-setup/cloudflared@*.service`.
+1. Restore `/etc/cloudflared/` from staged `etc-cloudflared/` **or** follow `~/git/docker/cloudflared/restore-tunnels.sh` (may need Cloudflare re-login).
+2. Enable cloudflared systemd units from `docker/cloudflared/cloudflared@*.service`.
 3. Restore crontab from staged `crontab.txt`.
 4. Open firewall ports (UFW): Pi-hole 53/80, RustDesk 21115–21119/tcp + 21116/udp, etc. — match pre-disaster rules.
 

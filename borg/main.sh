@@ -245,7 +245,7 @@ else
                 ;;
         esac
 
-        # Cloudflared (systemd e.g. cloudflared-setup/cloudflared@*.service): tunnel JSON + cert.pem
+        # Cloudflared (systemd e.g. docker/cloudflared/cloudflared@*.service): tunnel JSON + cert.pem
         # live under /etc/cloudflared and are usually root-readable only. Stage into the same temp
         # tree as crontab so one trap removes it; Borg stores paths under the temp dirname.
         # Narrow NOPASSWD: install tools/borg/install-stage-cloudflared-sudo.sh (helper in /usr/local/sbin).

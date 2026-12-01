@@ -22,7 +22,7 @@ This folder is written for **humans and AI agents** restoring Tyler's home serve
 |------|------|
 | `../main.sh` | Backup, prune, check, replicate (source of truth for behavior) |
 | `../install-stage-cloudflared-sudo.sh` | NOPASSWD helpers for staging root-only paths during backup |
-| `~/git/cloudflared-setup/` | Tunnel YAML templates, systemd units, `restore-tunnels.sh` (host-specific; use Borg snapshot first) |
+| `~/git/docker/cloudflared/` | Tunnel YAML templates, systemd units, `restore-tunnels.sh` (host-specific; use Borg snapshot first) |
 | `~/git/docker/*/README.md` | Stack-specific notes where they exist |
 
 ## Quick restore checklist
