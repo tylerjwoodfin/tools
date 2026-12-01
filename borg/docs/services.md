@@ -152,9 +152,9 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now cloudflared@immich cloudflared@gitea  # etc.
 ```
 
-**Fallback:** `~/git/cloudflared-setup/restore-tunnels.sh` — requires Cloudflare login and may create new tunnel IDs; update DNS in Cloudflare dashboard.
+**Fallback:** `~/git/docker/cloudflared/restore-tunnels.sh` — requires Cloudflare login and may create new tunnel IDs; update DNS in Cloudflare dashboard.
 
-Systemd unit templates live in `cloudflared-setup/`. Ingress YAML templates are in git; credentials JSON are **only** in `/etc/cloudflared` or Borg staging.
+Systemd unit templates live in `docker/cloudflared/`. Ingress YAML templates are in git; credentials JSON are **only** in `/etc/cloudflared` or Borg staging.
 
 ---
 

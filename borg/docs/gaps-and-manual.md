@@ -45,7 +45,7 @@ If export is missing for a given date, try an older archive or accept partial lo
 ## Cloudflare-specific
 
 - Tunnel **UUIDs** in credential JSON must match Cloudflare dashboard (or restore full `/etc/cloudflared` from Borg).
-- `restore-tunnels.sh` in `cloudflared-setup` contains host-specific IDs — treat as **last resort**; prefer Borg snapshot.
+- `restore-tunnels.sh` in `docker/cloudflared` contains host-specific IDs — treat as **last resort**; prefer Borg snapshot.
 - `cert.pem` from `cloudflared tunnel login` may need regeneration on new machine.
 
 ## RustDesk-specific
