@@ -71,7 +71,7 @@ Notable excludes from `main.sh`:
 
 These rely on compose files, bind mounts, and/or Docker named volumes present under `~/git` or created on first `docker compose up`:
 
-- Dawarich (Postgres in named volume `db_data` — check Syncthing for separate `pg_dump` from crontab)
+- Dawarich (Postgres in named volume `pg_data`, Redis in `redis_data` — check Syncthing for separate `pg_dump` from crontab)
 - Gitea, Loki, Plex, music-stack, sure.am, wireguard, shared, homeassistant, *arr stack, etc.
 
 For named volumes not bind-mounted into `~/git`, data may **only** exist inside Docker volumes unless separately exported. After restore, check `docker volume ls` and stack READMEs.

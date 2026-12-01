@@ -160,7 +160,7 @@ Systemd unit templates live in `docker/cloudflared/`. Ingress YAML templates are
 
 ## Dawarich
 
-Postgres uses Docker named volume `db_data` — **not** exported in `main.sh`. Check:
+Postgres 18 (PostGIS) uses Docker named volume `pg_data` (`dawarich_pg_data`, mounted at `/var/lib/postgresql`; the pre-TJW-473 PG 17 data is in the unused `dawarich_db_data`) — **not** exported in `main.sh`. Check:
 
 1. Restored `crontab.txt` for a `pg_dump` job writing into `~/syncthing/`
 2. `~/git/docker/dawarich/README.md`
