@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -65,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     tick = sub.add_parser(
         "tick",
-        help="Finalize inactive sessions and maybe send a proactive prompt",
+        help="Finalize inactive diary sessions",
     )
     tick.add_argument(
         "--no-send",
@@ -75,10 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
     tick.add_argument(
         "--force-proactive",
         action="store_true",
-        help="Ignore cadence/hours gates for proactive prompt",
+        help="Ignored. Unsolicited diary prompts are disabled",
     )
 
-    proactive = sub.add_parser("proactive", help="Attempt a proactive diary prompt")
+    proactive = sub.add_parser("proactive", help="No-op. Unsolicited diary prompts are disabled")
     proactive.add_argument("--force", action="store_true")
     proactive.add_argument("--no-send", action="store_true")
 
@@ -106,6 +107,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
+
+    # Cron announce posts stdout/stderr. A missing external volume must stay
+    # silent instead of texting a mkdir traceback every tick.
+    if args.command in {"tick", "proactive"} and not _storage_mounted(cfg):
+        print("NO_REPLY")
+        return 0
 
     llm = StubLLM() if args.stub_llm else build_llm(cfg.llm)
     sender = TelegramSender(dry_run=args.dry_run)
@@ -135,12 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result.ok else 1
 
     if args.command == "tick":
-        if args.force_proactive:
-            timed = wf.finalize_if_inactive(send=not args.no_send)
-            results = [timed] if timed else []
-            results.append(wf.start_proactive(force=True, send=not args.no_send))
-        else:
-            results = wf.tick(send=not args.no_send)
+        results = wf.tick(send=not args.no_send)
         results = [r for r in results if r is not None]
 
         if args.json:
@@ -188,6 +190,18 @@ def main(argv: list[str] | None = None) -> int:
 
     parser.error(f"Unknown command: {args.command}")
     return 2
+
+
+def _storage_mounted(cfg) -> bool:
+    """False when diary files live on an external volume that is not mounted."""
+    for path in (cfg.diary_dir, cfg.conversations_dir):
+        resolved = path.resolve()
+        parts = resolved.parts
+        if len(parts) >= 3 and parts[1] == "Volumes":
+            mount = Path(parts[0]) / parts[1] / parts[2]
+            if not (mount.is_dir() and os.path.ismount(mount)):
+                return False
+    return True
 
 
 def _format_status(payload: dict) -> str:

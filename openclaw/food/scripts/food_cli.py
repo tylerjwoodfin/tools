@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -128,7 +129,35 @@ def _extract_infer_text(raw: str) -> str:
     return raw
 
 
-def infer_text(prompt: str) -> str:
+def _request_auth_watch(error: str) -> None:
+    """Ask the auth watch to message Cherry if this failure is an OpenAI sign-in problem."""
+    lowered = error.lower()
+    if "auth" not in lowered and "subscription" not in lowered:
+        return
+    script = Path(__file__).resolve().parents[2] / "auth-watch" / "scripts" / "auth_watch.py"
+    if not script.is_file():
+        return
+    try:
+        subprocess.run(
+            [sys.executable, str(script), "tick"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+
+
+def _state_lifecycle_busy(text: str) -> bool:
+    return "owns state-lifecycle" in text
+
+
+def infer_text(prompt: str, model: str | None = None) -> str:
+    return _infer_once(prompt, model or INFER_MODEL)
+
+
+def _infer_once(prompt: str, model: str) -> str:
     binary = str(OPENCLAW_BIN if OPENCLAW_BIN.exists() else "openclaw")
     cmd = [
         binary,
@@ -140,22 +169,39 @@ def infer_text(prompt: str) -> str:
         "--thinking",
         "off",
         "--model",
-        INFER_MODEL,
+        model,
         "--prompt",
         prompt,
     ]
     env = {**os.environ, "FOOD_CLI_INTERNAL": "1", "DIARY_LLM_INTERNAL": "1"}
-    proc = subprocess.run(
-        cmd,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=INFER_TIMEOUT + 15,
-        env=env,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "openclaw infer failed")
-    return _extract_infer_text(proc.stdout)
+    deadline = time.monotonic() + INFER_TIMEOUT
+    delay = 0.5
+    last_error = "openclaw infer failed"
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            break
+        try:
+            proc = subprocess.run(
+                cmd,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=remaining,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"openclaw infer timed out after {INFER_TIMEOUT}s") from exc
+        if proc.returncode == 0:
+            return _extract_infer_text(proc.stdout)
+        last_error = proc.stderr.strip() or proc.stdout.strip() or "openclaw infer failed"
+        if not _state_lifecycle_busy(last_error):
+            raise RuntimeError(last_error)
+        if time.monotonic() + delay >= deadline:
+            break
+        time.sleep(delay)
+        delay = min(delay * 2, 5)
+    raise RuntimeError(last_error)
 
 
 def parse_with_llm(text: str) -> list[dict]:
@@ -233,6 +279,7 @@ def cmd_handle(text: str, *, force: bool = False) -> dict:
     try:
         items = parse_items(text)
     except Exception as exc:  # noqa: BLE001
+        _request_auth_watch(str(exc))
         return {"ok": False, "action": "error", "message": f"Could not parse food: {exc}"}
     if not items:
         if force:
@@ -254,30 +301,68 @@ def cmd_handle(text: str, *, force: bool = False) -> dict:
     }
 
 
-def cmd_tick(*, send: bool = True) -> dict:
-    foodlog = _load_foodlog()
-    status = foodlog.day_status()
+def nudge_models() -> list[str]:
+    """Local Gemma writes the 7pm nudge. OpenAI is only a backup."""
+    primary = os.environ.get("FOOD_NUDGE_MODEL", "lmstudio/gemma4-26b")
+    models = [primary]
+    if INFER_MODEL not in models:
+        models.append(INFER_MODEL)
+    return models
+
+
+def fallback_nudge(total: int) -> str:
+    if total:
+        return (
+            f"You've logged {total} calories today. "
+            "What else did you eat? Reply with the meal and I'll log it."
+        )
+    return "What did you eat today? Reply with the meal and I'll log it."
+
+
+def compose_nudge(prompt: str, total: int, infer_fn=None) -> str:
+    """A reminder string. Model failure still returns a nudge so the cron stays enabled."""
+    if infer_fn is not None:
+        try:
+            message = infer_fn(prompt).strip().strip('"')
+        except Exception as exc:  # noqa: BLE001
+            _request_auth_watch(str(exc))
+            message = ""
+        if message and message.upper() != "NO_REPLY":
+            return message
+        return fallback_nudge(total)
+    for model in nudge_models():
+        try:
+            message = infer_text(prompt, model=model).strip().strip('"')
+        except Exception as exc:  # noqa: BLE001
+            _request_auth_watch(str(exc))
+            continue
+        if message and message.upper() != "NO_REPLY":
+            return message
+    return fallback_nudge(total)
+
+
+def cmd_tick(*, send: bool = True, infer_fn=None, send_fn=None, status: dict | None = None) -> dict:
+    if status is None:
+        status = _load_foodlog().day_status()
     if status.get("total_calories", 0) >= 1000 or status.get("submitted"):
         return {"ok": True, "action": "skip", "message": None}
     set_pending()
-    total = status.get("total_calories", 0)
+    total = int(status.get("total_calories", 0) or 0)
     prompt = f"""Write a short Telegram nudge asking Tyler to log today's food.
 Facts: today has {status.get('entry_count', 0)} entries totaling {total} calories.
 Rules: one or two sentences, gentle, fresh wording (never a canned phrase), no lecture.
 Invite a reply with what he ate; he should not need /food.
 If some calories are already logged, mention the current total in passing.
 Return only the message text."""
-    try:
-        message = infer_text(prompt).strip()
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "action": "error", "message": None, "error": str(exc)}
-    message = message.strip().strip('"')
-    if not message or message.upper() == "NO_REPLY":
-        return {"ok": True, "action": "skip", "message": None}
+    message = compose_nudge(prompt, total, infer_fn=infer_fn)
     if send:
-        from cabinet import telegram as cabinet_telegram
+        if send_fn is None:
+            from cabinet import telegram as cabinet_telegram
 
-        if not cabinet_telegram(message, is_quiet=True):
+            def send_fn(text: str) -> bool:
+                return bool(cabinet_telegram(text, is_quiet=True))
+
+        if not send_fn(message):
             return {"ok": False, "action": "error", "message": None, "error": "telegram send failed"}
         return {"ok": True, "action": "reminded", "message": None, "sent": message}
     return {"ok": True, "action": "reminded", "message": message, "sent": message}

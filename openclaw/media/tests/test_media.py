@@ -73,6 +73,11 @@ def test_pick_best_prefers_exact_title():
     assert media_cli.pick_best(items, "the simpsons")["title"] == "The Simpsons"
 
 
+def test_parse_episode_spec():
+    assert media_cli.parse_episode_spec("16-18") == [16, 17, 18]
+    assert media_cli.parse_episode_spec("16,18") == [16, 18]
+
+
 def test_parse_music_query():
     assert media_cli.parse_music_query("Daft Punk - Discovery") == ("Daft Punk", "Discovery")
     assert media_cli.parse_music_query("Discovery") == (None, "Discovery")
@@ -96,6 +101,15 @@ def test_rewrite_jackett_url():
     assert configure.rewrite_jackett_url(url) == (
         "http://jackett:9117/api/v2.0/indexers/eztv/results/torznab/"
     )
+
+
+@pytest.mark.skipif(seed_qbit is None, reason="seed_qbit.py is not checked out")
+def test_qbittorrent_seed_binds_tunnel_interface():
+    text = seed_qbit.config_text("secret")
+    assert "Session\\Interface=tun0" in text
+    assert "Session\\InterfaceName=tun0" in text
+    assert "Session\\ReannounceWhenAddressChanged=true" in text
+    assert "Session\\InterfaceAddress=" not in text
 
 
 def test_qbit_shares_gluetun_namespace():

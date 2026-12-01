@@ -321,6 +321,10 @@ class SureClient:
         )
         self._raise_for_status(response)
 
+    def post_transaction(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Create a Sure transaction from an API body. ``amount`` is positive."""
+        return self._post("/api/v1/transactions", {"transaction": body})
+
     def restore_transaction(
         self,
         txn_id: str,

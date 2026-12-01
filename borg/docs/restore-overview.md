@@ -16,7 +16,7 @@ Archive names look like `{hostname}-{timestamp}` (e.g. `cloud-2026-07-07T12:00:0
 - **Hostname:** usually `cloud` (verify with `hostname` after restore).
 - **Linux user:** `tyler` (adjust if your install differs).
 - **Key paths:**
-  - `$HOME/git` — Docker compose stacks, cloudflared-setup, dotfiles, tools
+  - `$HOME/git` — Docker compose stacks (tunnel configs in docker/cloudflared), dotfiles, tools
   - `$HOME/syncthing` — Syncthing-synced documents, photos, etc.
   - `$HOME/.config` — application config (includes `~/.config/rustdesk/`)
   - `/etc/cloudflared` — **not** in git; staged into each Borg archive (see [archive-contents.md](archive-contents.md))
@@ -30,7 +30,7 @@ Bring back **data and configuration** so Docker stacks, tunnels, RustDesk, Pi-ho
 - [ ] Borg repo accessible; latest archive extracted to disk
 - [ ] `$HOME/git` and `$HOME/syncthing` restored
 - [ ] `$HOME/.config` restored
-- [ ] `/etc/cloudflared` restored from staged archive (or rebuilt via `cloudflared-setup/`)
+- [ ] `/etc/cloudflared` restored from staged archive (or rebuilt via `docker/cloudflared/`)
 - [ ] Database **snapshots** restored where live DB files were excluded (see [services.md](services.md))
 - [ ] Docker stacks `docker compose up -d` without missing `.env` files
 - [ ] Crontab restored from archive `crontab.txt`
