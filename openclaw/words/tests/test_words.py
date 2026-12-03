@@ -558,3 +558,70 @@ def test_vocab_word_missing_from_the_deck_can_be_quizzed(paths, tmp_path):
     assert "catatonic" not in result["message"].lower()
     saved = json.loads(vocab_path.read_text(encoding="utf-8"))
     assert saved[0]["times_asked"] == 1
+
+
+def _deck(notes):
+    words_cli.save_notes(
+        notes,
+        "",
+        [
+            words_cli.WordItem("ameliorate", "to make a bad or unpleasant situation better", "active"),
+            words_cli.WordItem("laconic", "using very few words", "active"),
+        ],
+    )
+
+
+def test_reply_to_an_older_quiz_grades_that_quiz(paths):
+    notes, state_path = paths
+    _deck(notes)
+    first = words_cli.start_quiz(
+        notes_path=notes, state_path=state_path, moment=evening(23), rng=ScriptedRng(0.99),
+        force=True, source="manual", style="definition",
+    )
+    state = words_cli.load_state(state_path)
+    old_word = state["pending"]["word"]
+    other = "laconic" if old_word == "ameliorate" else "ameliorate"
+    # A later quiz on the other word is now the open one.
+    state["pending"] = {"word": other, "definition": "x", "section": "active", "asked_at": "later"}
+    words_cli.save_state(state_path, state)
+
+    result = words_cli.cmd_handle(
+        old_word, notes_path=notes, state_path=state_path, moment=evening(25), reply_to=first["message"]
+    )
+    assert result["action"] == "graded"
+    assert old_word in result["message"]
+    state = words_cli.load_state(state_path)
+    assert state["words"][old_word]["correct"] == 1
+    assert state["pending"]["word"] == other
+
+
+def test_reply_to_a_quiz_asked_before_history_was_kept(paths):
+    notes, state_path = paths
+    _deck(notes)
+    result = words_cli.cmd_handle(
+        "alleviate",
+        notes_path=notes,
+        state_path=state_path,
+        moment=evening(),
+        reply_to="What's the word?\n\nTo make a bad or unpleasant situation better.",
+    )
+    assert result["action"] == "graded"
+    assert "ameliorate" in result["message"]
+
+
+def test_reply_to_something_else_leaves_the_open_quiz(paths):
+    notes, state_path = paths
+    _deck(notes)
+    words_cli.start_quiz(
+        notes_path=notes, state_path=state_path, moment=evening(), rng=ScriptedRng(0.99),
+        force=True, source="manual", style="definition",
+    )
+    result = words_cli.cmd_handle(
+        "tacos",
+        notes_path=notes,
+        state_path=state_path,
+        moment=evening(),
+        reply_to="It's looking pretty quiet on your food log today. Any tasty bites to report?",
+    )
+    assert result["action"] == "skip"
+    assert words_cli.load_state(state_path)["pending"] is not None

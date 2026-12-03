@@ -8,6 +8,7 @@ OpenClaw plugin that quizzes definitions from `~/syncthing/notes/words_to_rememb
 - `/words add ephemeral — lasting for a very short time` adds a card
 - `/words list` shows the deck; `/words skip` drops the open quiz
 - A short reply while a quiz is open is graded without the main session model
+- A Telegram reply that quotes a quiz is graded against that quiz, even an older one, and even while the food nudge is open. A reply to some other message does not grade the open quiz
 - Three correct recalls move the word to `## Completed`
 - Completed words are asked again about every three weeks, or immediately with `/words`
 - If the list has fewer than 10 words, Cherry sometimes quizzes a new college-level word instead. The chance is (10 − count) × 10% (8 words → 20%). A word you get right on the first try is marked completed (3/3). A miss is added under Active at 0/3.

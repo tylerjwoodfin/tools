@@ -33,6 +33,9 @@ FUZZY_RATIO = 0.86
 # Short lists repeat the same card. Below this size, quiz a new word with
 # probability (LIST_TARGET - count) * 10% (8 words → 20%).
 LIST_TARGET = 10
+# Recent quizzes kept so a Telegram reply to an older question is graded
+# against that question, not whatever is pending now.
+RECENT_QUIZZES = 20
 
 NOTES_PATH = Path.home() / "syncthing/notes/words_to_remember.md"
 STATE_PATH = Path.home() / ".local/share/word-recall/state.json"
@@ -780,6 +783,9 @@ def start_quiz(
         state["pending"] = None
     record_ask(state, asked, moment, source=source, generated=generated)
     state["pending"]["prompt"] = message
+    recent = [entry for entry in state.get("recent") or [] if isinstance(entry, dict)]
+    recent.append(dict(state["pending"]))
+    state["recent"] = recent[-RECENT_QUIZZES:]
     if source == "proactive":
         schedule_next(state, moment, rng)
     elif force:
@@ -799,6 +805,74 @@ def start_quiz(
     }
 
 
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip().lower()
+
+
+def quiz_for_reply(reply_to: str, state: dict, items: list[WordItem]) -> dict | None:
+    """The quiz a Telegram reply quotes, or None when it quotes something else."""
+    quoted = _squash(reply_to)
+    if not quoted:
+        return None
+    candidates = []
+    if isinstance(state.get("pending"), dict):
+        candidates.append(state["pending"])
+    candidates.extend(reversed([entry for entry in state.get("recent") or [] if isinstance(entry, dict)]))
+    found = None
+    for entry in candidates:
+        prompt = _squash(pending_message(entry))
+        if entry.get("word") and prompt and prompt in quoted:
+            found = dict(entry)
+            break
+    if found is None and quoted.startswith(_squash(quiz_message(WordItem("", "", "active")))):
+        # Quizzes asked before prompts were kept: match the stored definition.
+        for item in items:
+            definition = _squash(item.definition)
+            if definition and definition in quoted:
+                found = {"word": item.word, "definition": item.definition, "generated": False}
+                break
+    if found is None:
+        return None
+    for item in items:
+        if word_key(item.word) == word_key(str(found["word"])):
+            found["section"] = item.section
+            break
+    return found
+
+
+def _same_quiz(a: dict | None, b: dict | None) -> bool:
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    return word_key(str(a.get("word") or "")) == word_key(str(b.get("word") or "")) and a.get(
+        "asked_at"
+    ) == b.get("asked_at")
+
+
+def grade_reply(
+    text: str,
+    reply_to: str,
+    *,
+    notes_path: Path,
+    state_path: Path,
+    moment: datetime,
+    vocab_path: Path | None = None,
+) -> dict:
+    """Grade a reply against the quiz it quotes; leave any other open quiz alone."""
+    state = load_state(state_path)
+    preamble, items = load_notes(notes_path)
+    quiz = quiz_for_reply(reply_to, state, items)
+    if quiz is None or not looks_like_answer(text):
+        return {"ok": True, "action": "skip", "message": None}
+    current = state.get("pending")
+    state["pending"] = quiz
+    items, message = apply_grade(items, state, text, moment=moment, vocab_path=vocab_path)
+    if isinstance(current, dict) and not _same_quiz(current, quiz):
+        state["pending"] = current
+    save_notes(notes_path, preamble, items)
+    save_state(state_path, state)
+    return {"ok": True, "action": "graded", "message": message}
+
+
 def cmd_handle(
     text: str,
     *,
@@ -809,6 +883,7 @@ def cmd_handle(
     force: bool = False,
     infer_fn=infer_text,
     vocab_path: Path | None = None,
+    reply_to: str = "",
 ) -> dict:
     moment = moment or now_local()
     rng = rng or random.Random()
@@ -857,6 +932,16 @@ def cmd_handle(
             "action": "error",
             "message": "Try `/words`, `/words add word — definition`, `/words list`, or `/words skip`.",
         }
+
+    if (reply_to or "").strip():
+        return grade_reply(
+            cleaned,
+            reply_to,
+            notes_path=notes_path,
+            state_path=state_path,
+            moment=moment,
+            vocab_path=vocab_path,
+        )
 
     state = load_state(state_path)
     if not state.get("pending"):
@@ -931,6 +1016,7 @@ def main(argv: list[str] | None = None) -> int:
     handle = sub.add_parser("handle")
     handle.add_argument("text", nargs="?", default="")
     handle.add_argument("--force", action="store_true")
+    handle.add_argument("--reply-to", default="", help="Text of the Telegram message being replied to")
     tick = sub.add_parser("tick")
     tick.add_argument("--no-send", action="store_true")
     sub.add_parser("list")
@@ -952,6 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
             state_path=args.state,
             force=args.force,
             vocab_path=VOCAB_PATH,
+            reply_to=args.reply_to,
         )
         return _emit(payload, as_json=args.json)
     if args.command == "tick":
