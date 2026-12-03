@@ -77,6 +77,35 @@ function isTelegramTurn(ctx) {
   return channel === "telegram";
 }
 
+// Telegram reply context arrives on before_dispatch; before_agent_reply only
+// sees the body. Keep the quoted text per session for the turn that follows.
+const REPLY_CONTEXT_TTL_MS = 5 * 60_000;
+const replyContext = new Map();
+
+function rememberReplyContext(event, ctx) {
+  const key = event?.sessionKey || ctx?.sessionKey;
+  if (!key) return;
+  const body = typeof event?.replyToBody === "string" ? event.replyToBody.trim() : "";
+  if (body) {
+    replyContext.set(key, { body, at: Date.now() });
+  } else {
+    replyContext.delete(key);
+  }
+}
+
+function takeReplyContext(ctx) {
+  const key = ctx?.sessionKey;
+  if (!key) return "";
+  const entry = replyContext.get(key);
+  replyContext.delete(key);
+  if (!entry || Date.now() - entry.at > REPLY_CONTEXT_TTL_MS) return "";
+  return entry.body;
+}
+
+function replyToArgs(replyTo) {
+  return replyTo ? [`--reply-to=${replyTo}`] : [];
+}
+
 function extractReplyText(result) {
   if (typeof result?.message === "string" && result.message.trim()) {
     return result.message.trim();
@@ -101,12 +130,30 @@ export default definePluginEntry({
       },
     });
 
+    api.on("before_dispatch", (event, ctx) => {
+      rememberReplyContext(event, ctx);
+      const channel = String(event?.channel || ctx?.channelId || "").toLowerCase();
+      const replyTo = typeof event?.replyToBody === "string" ? event.replyToBody.trim() : "";
+      const text = (event?.content || "").trim();
+      if (channel !== "telegram" || !replyTo || !text || text.startsWith("/")) {
+        return;
+      }
+      // A reply that quotes a quiz is an answer to that quiz, even when another
+      // plugin (food after its nudge) would otherwise claim the message.
+      const result = runWords(api, ["handle", ...replyToArgs(replyTo), text]);
+      if (result.ok && result.action === "graded" && result.message) {
+        replyContext.delete(event?.sessionKey || ctx?.sessionKey);
+        return { handled: true, text: extractReplyText(result) };
+      }
+    });
+
     api.on(
       "before_agent_reply",
       (event, ctx) => {
         if (process.env.WORDS_CLI_INTERNAL === "1") {
           return;
         }
+        const replyTo = takeReplyContext(ctx);
         const body = (event.cleanedBody || event.body || "").trim();
         if (!body) {
           return;
@@ -125,7 +172,7 @@ export default definePluginEntry({
           return;
         }
 
-        const result = runWords(api, ["handle", body]);
+        const result = runWords(api, ["handle", ...replyToArgs(replyTo), body]);
         if (!result.ok) {
           return {
             handled: true,

@@ -59,6 +59,29 @@ def set_pending() -> None:
     PENDING_PATH.write_text(today_iso() + "\n", encoding="utf-8")
 
 
+def nudge_path() -> Path:
+    return PENDING_PATH.with_name("nudge")
+
+
+def save_nudge(message: str) -> None:
+    path = nudge_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(message.strip() + "\n", encoding="utf-8")
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip().lower()
+
+
+def quotes_nudge(reply_to: str) -> bool:
+    """True when a Telegram reply quotes today's food nudge."""
+    try:
+        nudge = _squash(nudge_path().read_text(encoding="utf-8"))
+    except OSError:
+        return False
+    return bool(nudge) and nudge in _squash(reply_to)
+
+
 def clear_pending() -> None:
     try:
         PENDING_PATH.unlink()
@@ -266,15 +289,20 @@ def cmd_status() -> dict:
     return _load_foodlog().day_status()
 
 
-def cmd_handle(text: str, *, force: bool = False) -> dict:
+def cmd_handle(text: str, *, force: bool = False, reply_to: str = "") -> dict:
     cleaned = strip_food_prefix(text)
     if not cleaned:
         status = cmd_status()
         return {"ok": True, "action": "status", "status": status, "message": json.dumps(status, indent=2)}
+    # A reply to some other message (a word quiz, a diary prompt) is about
+    # that message, so the open nudge does not claim it.
+    replying_elsewhere = bool((reply_to or "").strip()) and not quotes_nudge(reply_to)
     if NOT_FOOD.match(cleaned) and not force:
-        clear_pending()
+        if not replying_elsewhere:
+            clear_pending()
         return {"ok": True, "action": "skip", "message": None}
-    if not force and not looks_like_food(text) and not pending_is_today():
+    awaiting_food = pending_is_today() and not replying_elsewhere
+    if not force and not looks_like_food(text) and not awaiting_food:
         return {"ok": True, "action": "not_food", "message": None}
     try:
         items = parse_items(text)
@@ -355,6 +383,7 @@ Invite a reply with what he ate; he should not need /food.
 If some calories are already logged, mention the current total in passing.
 Return only the message text."""
     message = compose_nudge(prompt, total, infer_fn=infer_fn)
+    save_nudge(message)
     if send:
         if send_fn is None:
             from cabinet import telegram as cabinet_telegram
@@ -386,6 +415,7 @@ def main(argv: list[str] | None = None) -> int:
     handle = sub.add_parser("handle")
     handle.add_argument("text", nargs="?", default="")
     handle.add_argument("--force", action="store_true")
+    handle.add_argument("--reply-to", default="", help="Text of the Telegram message being replied to")
     tick = sub.add_parser("tick")
     tick.add_argument("--no-send", action="store_true")
     args = parser.parse_args(argv)
@@ -401,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
         text = args.text
         if not text and not sys.stdin.isatty():
             text = sys.stdin.read()
-        return _emit(cmd_handle(text, force=args.force), as_json=args.json)
+        return _emit(cmd_handle(text, force=args.force, reply_to=args.reply_to), as_json=args.json)
     if args.command == "tick":
         payload = cmd_tick(send=not args.no_send)
         return _emit(payload, as_json=args.json)

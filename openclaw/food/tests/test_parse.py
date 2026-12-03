@@ -97,3 +97,40 @@ def test_infer_does_not_retry_other_failures():
         else:
             raise AssertionError("expected infer to fail")
     assert calls["n"] == 1
+
+
+QUIZ = "What's the word?\n\nTo make a bad or unpleasant situation better."
+
+
+def test_reply_to_another_message_is_not_claimed_by_the_nudge(tmp_path, monkeypatch):
+    monkeypatch.setattr(food_cli, "PENDING_PATH", tmp_path / "pending")
+    food_cli.set_pending()
+    food_cli.save_nudge("Any tasty bites to report?")
+
+    def no_parse(_text):
+        raise AssertionError("a reply to the word quiz should not be parsed as food")
+
+    monkeypatch.setattr(food_cli, "parse_items", no_parse)
+    result = food_cli.cmd_handle("alleviate", reply_to=QUIZ)
+    assert result["action"] == "not_food"
+    assert food_cli.pending_is_today()
+
+
+def test_reply_to_the_nudge_is_logged(tmp_path, monkeypatch):
+    monkeypatch.setattr(food_cli, "PENDING_PATH", tmp_path / "pending")
+    food_cli.set_pending()
+    food_cli.save_nudge("Any tasty bites to report?")
+    monkeypatch.setattr(food_cli, "parse_items", lambda _text: [{"food": "burrito", "calories": 700}])
+    monkeypatch.setattr(food_cli, "log_items", lambda _items: {"total_calories": 700})
+    result = food_cli.cmd_handle("a burrito", reply_to="Any tasty  bites to report?")
+    assert result["action"] == "logged"
+
+
+def test_tick_remembers_the_nudge(tmp_path, monkeypatch):
+    monkeypatch.setattr(food_cli, "PENDING_PATH", tmp_path / "pending")
+    result = food_cli.cmd_tick(
+        send=False,
+        infer_fn=lambda _prompt: "What did you eat today?",
+        status={"total_calories": 0, "entry_count": 0, "submitted": False},
+    )
+    assert food_cli.quotes_nudge(result["sent"])

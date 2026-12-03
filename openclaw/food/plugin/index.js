@@ -81,6 +81,35 @@ function isTelegramTurn(ctx) {
   return channel === "telegram";
 }
 
+// Telegram reply context arrives on before_dispatch; before_agent_reply only
+// sees the body. Keep the quoted text per session for the turn that follows.
+const REPLY_CONTEXT_TTL_MS = 5 * 60_000;
+const replyContext = new Map();
+
+function rememberReplyContext(event, ctx) {
+  const key = event?.sessionKey || ctx?.sessionKey;
+  if (!key) return;
+  const body = typeof event?.replyToBody === "string" ? event.replyToBody.trim() : "";
+  if (body) {
+    replyContext.set(key, { body, at: Date.now() });
+  } else {
+    replyContext.delete(key);
+  }
+}
+
+function takeReplyContext(ctx) {
+  const key = ctx?.sessionKey;
+  if (!key) return "";
+  const entry = replyContext.get(key);
+  replyContext.delete(key);
+  if (!entry || Date.now() - entry.at > REPLY_CONTEXT_TTL_MS) return "";
+  return entry.body;
+}
+
+function replyToArgs(replyTo) {
+  return replyTo ? [`--reply-to=${replyTo}`] : [];
+}
+
 function extractReplyText(result) {
   if (typeof result?.message === "string" && result.message.trim()) {
     return result.message.trim();
@@ -107,12 +136,17 @@ export default definePluginEntry({
       },
     });
 
+    api.on("before_dispatch", (event, ctx) => {
+      rememberReplyContext(event, ctx);
+    });
+
     api.on(
       "before_agent_reply",
       (event, ctx) => {
         if (process.env.FOOD_CLI_INTERNAL === "1") {
           return;
         }
+        const replyTo = takeReplyContext(ctx);
         const body = (event.cleanedBody || event.body || "").trim();
         if (!body) {
           return;
@@ -134,7 +168,7 @@ export default definePluginEntry({
           return;
         }
 
-        const result = runFood(api, ["handle", body]);
+        const result = runFood(api, ["handle", ...replyToArgs(replyTo), body]);
         if (!result.ok) {
           return {
             handled: true,
