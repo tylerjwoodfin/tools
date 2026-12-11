@@ -362,7 +362,8 @@ else
                         debug "Vikunja SQLite snapshot written to database-backup/"
                     fi
                 else
-                    if ! docker run --rm \
+                    # Host network: DOCKER-USER drops NEW traffic from docker0, so apk add fails on the default bridge.
+                    if ! docker run --rm --network host \
                         -v "$VIKUNJA_DIR/db:/data:ro" \
                         -v "$VIKUNJA_BACKUP_DIR:/out" \
                         alpine:3.20 sh -c "apk add -q sqlite && sqlite3 /data/vikunja.db '.backup /out/vikunja-snapshot.db'" 2>/dev/null; then
@@ -405,7 +406,8 @@ else
                         debug "Vaultwarden SQLite snapshot written to database-backup/"
                     fi
                 else
-                    if ! docker run --rm \
+                    # Host network: DOCKER-USER drops NEW traffic from docker0, so apk add fails on the default bridge.
+                    if ! docker run --rm --network host \
                         -v "$VAULTWARDEN_DIR/data:/data:ro" \
                         -v "$VAULTWARDEN_BACKUP_DIR:/out" \
                         alpine:3.20 sh -c "apk add -q sqlite && sqlite3 /data/db.sqlite3 '.backup /out/vaultwarden-snapshot.db'" 2>/dev/null; then
@@ -432,7 +434,8 @@ else
                         debug "RustDesk hbbs SQLite snapshot written to database-backup/"
                     fi
                 else
-                    if ! docker run --rm \
+                    # Host network: DOCKER-USER drops NEW traffic from docker0, so apk add fails on the default bridge.
+                    if ! docker run --rm --network host \
                         -v "$RUSTDESK_DIR/data:/data:ro" \
                         -v "$RUSTDESK_BACKUP_DIR:/out" \
                         alpine:3.20 sh -c "apk add -q sqlite && sqlite3 /data/db_v2.sqlite3 '.backup /out/hbbs-snapshot.db'" 2>/dev/null; then
