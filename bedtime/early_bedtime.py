@@ -33,6 +33,8 @@ DAY_OFF_BEDTIME = 23
 # Early block, an hour before the regular downtime cron for that night.
 BLOCK_AT = {WEEKDAY_BEDTIME: (20, 30), DAY_OFF_BEDTIME: (22, 30)}
 REGULAR_BLOCK_AT = {WEEKDAY_BEDTIME: (21, 30), DAY_OFF_BEDTIME: (23, 30)}
+# The cron that allows the afternoon list again (4:02am, or 4:05am on weekends).
+MORNING_ALLOW_HOUR = 4
 DOWNTIME = Path(__file__).resolve().parent.parent / "pihole" / "downtime.py"
 
 ASLEEP_KEYS = {
@@ -289,15 +291,15 @@ def state_before_remind(previous: State, plan: CheckPlan) -> State:
 
 
 def plan_apply(
-    state: State, today: str, holidays: list[str] | None, block_due: bool = True
+    state: State, today: str, holidays: list[str] | None, due: bool = True
 ) -> ApplyPlan:
-    """Evening actions. ``block_due`` is False before tonight's block time.
+    """Evening actions. ``due`` is False before tonight's block time.
 
     An unreadable holiday list does nothing.
     """
     if holidays is None or state.early_date != today:
         return ApplyPlan(False, False)
-    return ApplyPlan(block_due and state.blocked != today, state.cherry != today)
+    return ApplyPlan(due and state.blocked != today, state.cherry != today)
 
 
 def bedtime_hour(today: str, holidays: list[str]) -> int:
@@ -359,6 +361,26 @@ def status_label(state: State, today: str, holidays: list[str] | None) -> str:
     if state.early_date == today:
         return "early"
     return "normal"
+
+
+def distraction_locked(state: State, now: datetime, holidays: list[str] | None) -> bool:
+    """True from tonight's early block time until the 4am allow cron.
+
+    ``one-hour-of-distraction`` refuses to run while this holds. An unreadable
+    holiday list falls back to the weekday block time, the earlier one.
+    """
+    today = now.date()
+    if state.early_date == today.isoformat():
+        hour = bedtime_hour(state.early_date, holidays or [])
+        return block_due(hour, now)
+    yesterday = (today - timedelta(days=1)).isoformat()
+    return state.early_date == yesterday and now.hour < MORNING_ALLOW_HOUR
+
+
+def distraction_locked_now() -> bool:
+    """Read Cabinet and decide whether the distraction hour is off tonight."""
+    cab = _cabinet()
+    return distraction_locked(load_state(cab), _now(), load_holidays(cab))
 
 
 def remind_notes(hours: float, hour: int = WEEKDAY_BEDTIME) -> str:
@@ -478,7 +500,7 @@ def send_early_bedtime_reminder(hours: float, hour: int) -> None:
 
 def send_cherry(hour: int) -> None:
     """Send the 8:30pm Telegram nudge on Cherry's chat."""
-    from cabinet import telegram
+    from cabinet import telegram  # pylint: disable=import-outside-toplevel  # lazy: tests skip Cabinet
 
     if not telegram(cherry_message(hour), is_quiet=True):
         raise RuntimeError("Cherry reminder failed")
@@ -496,7 +518,7 @@ def block_pihole() -> None:
 
 
 def _cabinet():
-    from cabinet import Cabinet
+    from cabinet import Cabinet  # pylint: disable=import-outside-toplevel  # lazy: tests skip Cabinet
 
     return Cabinet()
 
@@ -607,7 +629,10 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--hours", help="Skip samples and use this asleep total")
     check.add_argument("--dry-run", action="store_true")
 
-    apply_cmd = sub.add_parser("apply", help="Evening Pi-hole block and Cherry reminder (cron 8:30pm and 10:30pm)")
+    apply_cmd = sub.add_parser(
+        "apply",
+        help="Evening Pi-hole block and Cherry reminder (cron 8:30pm and 10:30pm)",
+    )
     apply_cmd.add_argument("--dry-run", action="store_true")
 
     sub.add_parser("status", help="Print early or normal")

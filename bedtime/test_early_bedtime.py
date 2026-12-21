@@ -1,10 +1,15 @@
 """Tests for the early bedtime decision and shortcut plists."""
 
+# Test names say what each test checks.
+# pylint: disable=missing-function-docstring
+
 from __future__ import annotations
 
 import plistlib
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import early_bedtime as bedtime
@@ -25,6 +30,8 @@ def sample(value: str, start: datetime, end: datetime) -> bedtime.Sample:
 
 
 class SleepHoursTests(unittest.TestCase):
+    """Adding up asleep time from Health samples."""
+
     def test_stages_sum_and_ignore_a_second_source(self):
         samples = [
             sample("Core", at(23, day=20), at(2)),
@@ -84,8 +91,10 @@ class SleepHoursTests(unittest.TestCase):
     def test_shortcut_lists(self):
         text = (
             "VALUES\nCore\nAwake\nREM\n"
-            "STARTS\n2026-10-21T00:00:00-07:00\n2026-10-21T03:00:00-07:00\n2026-10-21T04:00:00-07:00\n"
-            "ENDS\n2026-10-21T03:00:00-07:00\n2026-10-21T04:00:00-07:00\n2026-10-21T06:30:00-07:00\n"
+            "STARTS\n2026-10-21T00:00:00-07:00\n"
+            "2026-10-21T03:00:00-07:00\n2026-10-21T04:00:00-07:00\n"
+            "ENDS\n2026-10-21T03:00:00-07:00\n"
+            "2026-10-21T04:00:00-07:00\n2026-10-21T06:30:00-07:00\n"
         )
         self.assertAlmostEqual(bedtime.hours_from_text(text, NOW), 5.5)
 
@@ -106,6 +115,8 @@ class SleepHoursTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
+    """Noon check and evening apply decisions."""
+
     def test_short_night_arms_and_sends_once(self):
         plan = bedtime.plan_check(bedtime.State(), TODAY, 6.25, [])
         self.assertEqual(plan.outcome, "early")
@@ -259,13 +270,17 @@ class PlanTests(unittest.TestCase):
 
 
 class ShortcutTests(unittest.TestCase):
+    """The generated Shortcuts plists."""
+
     def test_check_shortcut_reads_sleep_and_calls_the_script(self):
         workflow = shortcuts.check_workflow()
         identifiers = [item["WFWorkflowActionIdentifier"] for item in workflow["WFWorkflowActions"]]
         self.assertIn("is.workflow.actions.filter.health.quantity", identifiers)
         self.assertIn("is.workflow.actions.runsshscript", identifiers)
         self.assertEqual(len(identifiers), 3)
-        health, ssh = (item["WFWorkflowActionParameters"] for item in workflow["WFWorkflowActions"][:2])
+        health, ssh = (
+            item["WFWorkflowActionParameters"] for item in workflow["WFWorkflowActions"][:2]
+        )
         script = ssh["WFSSHScript"]["Value"]["string"]
         self.assertIn("early_bedtime.py", script)
         self.assertIn(" check ", script)
@@ -306,9 +321,6 @@ class ShortcutTests(unittest.TestCase):
         self.assertTrue(dnd["Enabled"])
 
     def test_written_plist_round_trips(self):
-        import tempfile
-        from pathlib import Path
-
         with tempfile.TemporaryDirectory() as folder:
             check_path, dnd_path = shortcuts.write_shortcuts(Path(folder))
             check = plistlib.loads(check_path.read_bytes())
@@ -317,7 +329,36 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(dnd["WFWorkflowName"], "Early Bedtime Do Not Disturb")
 
 
+class DistractionLockTests(unittest.TestCase):
+    """When one-hour-of-distraction is off after an early bedtime (TJW-479)."""
+
+    def test_locked_from_the_early_block_until_four(self):
+        """Weekday: off from 8:30pm through 3:59am, back at 4am."""
+        armed = bedtime.State(early_date=TODAY)
+        self.assertFalse(bedtime.distraction_locked(armed, at(20, 29), []))
+        self.assertTrue(bedtime.distraction_locked(armed, at(20, 30), []))
+        self.assertTrue(bedtime.distraction_locked(armed, at(23, 59), []))
+        self.assertTrue(bedtime.distraction_locked(armed, at(3, 59, day=22), []))
+        self.assertFalse(bedtime.distraction_locked(armed, at(4, 0, day=22), []))
+
+    def test_day_off_locks_at_its_later_block(self):
+        """Before a Saturday the lock waits for the 10:30pm block."""
+        friday = bedtime.State(early_date="2026-10-23")
+        self.assertFalse(bedtime.distraction_locked(friday, at(21, 0, day=23), []))
+        self.assertTrue(bedtime.distraction_locked(friday, at(22, 30, day=23), []))
+
+    def test_unarmed_night_and_unreadable_holidays(self):
+        """No lock without an armed night; a missing holiday list still locks."""
+        self.assertFalse(bedtime.distraction_locked(bedtime.State(), at(22), []))
+        old = bedtime.State(early_date="2026-10-19")
+        self.assertFalse(bedtime.distraction_locked(old, at(2), []))
+        armed = bedtime.State(early_date=TODAY)
+        self.assertTrue(bedtime.distraction_locked(armed, at(20, 30), None))
+
+
 class HoursArgTests(unittest.TestCase):
+    """The --hours argument."""
+
     def test_rejects_out_of_range(self):
         with self.assertRaises(ValueError):
             bedtime.parse_hours_arg("-1")
