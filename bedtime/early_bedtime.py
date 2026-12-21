@@ -291,15 +291,15 @@ def state_before_remind(previous: State, plan: CheckPlan) -> State:
 
 
 def plan_apply(
-    state: State, today: str, holidays: list[str] | None, block_due: bool = True
+    state: State, today: str, holidays: list[str] | None, due: bool = True
 ) -> ApplyPlan:
-    """Evening actions. ``block_due`` is False before tonight's block time.
+    """Evening actions. ``due`` is False before tonight's block time.
 
     An unreadable holiday list does nothing.
     """
     if holidays is None or state.early_date != today:
         return ApplyPlan(False, False)
-    return ApplyPlan(block_due and state.blocked != today, state.cherry != today)
+    return ApplyPlan(due and state.blocked != today, state.cherry != today)
 
 
 def bedtime_hour(today: str, holidays: list[str]) -> int:
@@ -500,7 +500,7 @@ def send_early_bedtime_reminder(hours: float, hour: int) -> None:
 
 def send_cherry(hour: int) -> None:
     """Send the 8:30pm Telegram nudge on Cherry's chat."""
-    from cabinet import telegram
+    from cabinet import telegram  # pylint: disable=import-outside-toplevel  # lazy: tests skip Cabinet
 
     if not telegram(cherry_message(hour), is_quiet=True):
         raise RuntimeError("Cherry reminder failed")
@@ -518,7 +518,7 @@ def block_pihole() -> None:
 
 
 def _cabinet():
-    from cabinet import Cabinet
+    from cabinet import Cabinet  # pylint: disable=import-outside-toplevel  # lazy: tests skip Cabinet
 
     return Cabinet()
 
@@ -629,7 +629,10 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--hours", help="Skip samples and use this asleep total")
     check.add_argument("--dry-run", action="store_true")
 
-    apply_cmd = sub.add_parser("apply", help="Evening Pi-hole block and Cherry reminder (cron 8:30pm and 10:30pm)")
+    apply_cmd = sub.add_parser(
+        "apply",
+        help="Evening Pi-hole block and Cherry reminder (cron 8:30pm and 10:30pm)",
+    )
     apply_cmd.add_argument("--dry-run", action="store_true")
 
     sub.add_parser("status", help="Print early or normal")
