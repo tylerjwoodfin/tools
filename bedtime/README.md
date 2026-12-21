@@ -6,6 +6,7 @@ If Apple Health shows less than 7 hours asleep from 6pm yesterday through noon:
 - Pi-hole runs `downtime.py block afternoon --force` (the same YouTube/Roblox list as the regular cron) an hour early: 8:30pm instead of 9:30pm, or 10:30pm instead of 11:30pm when tomorrow is a Saturday, Sunday, or holiday.
 - Cherry sends a Telegram reminder at 8:30pm to be in bed by 10pm, or by 11pm when tomorrow is a Saturday, Sunday, or in `cabinet -g holidays`.
 - Do Not Disturb turns on at 8:30pm when the shortcut below runs.
+- `one-hour-of-distraction` refuses to run from the early block time until 4am.
 
 A night with no sleep samples does not arm the protocol. The 9:30pm cron still runs on its usual days.
 

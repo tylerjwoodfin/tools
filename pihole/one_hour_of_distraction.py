@@ -9,14 +9,19 @@ New features:
 - No effect on weekends or holidays (except non-holiday Saturdays 12AM-4AM)
 - Renamed from one-more-hour to one-hour-of-distraction
 - Uses rolling 24-hour window instead of daily reset
+- Off after an early bedtime block, until the 4AM allow (TJW-479)
 """
 
 import argparse
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timedelta
 from cabinet import Cabinet
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bedtime"))
+import early_bedtime  # pylint: disable=wrong-import-position
 
 # Define common variables
 SCRIPT_PATH = os.path.expanduser("~/git/tools/pihole/downtime.py")
@@ -158,6 +163,12 @@ def schedule_commands():
     if current_usage >= usage_limit:
         print(f"You've already used your {usage_limit} distraction hours in the last 24 hours.")
         print("Please wait until some time has passed to use this feature again.")
+        return
+
+    # Early bedtime: no extra hour once tonight's early block has started
+    if early_bedtime.distraction_locked_now():
+        print("Early bedtime is on tonight, so this feature is off until 4AM.")
+        print("Get some rest, please.")
         return
 
     # Check weekend/holiday restrictions

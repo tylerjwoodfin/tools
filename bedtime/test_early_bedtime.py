@@ -317,6 +317,28 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(dnd["WFWorkflowName"], "Early Bedtime Do Not Disturb")
 
 
+class DistractionLockTests(unittest.TestCase):
+    def test_locked_from_the_early_block_until_four(self):
+        armed = bedtime.State(early_date=TODAY)
+        self.assertFalse(bedtime.distraction_locked(armed, at(20, 29), []))
+        self.assertTrue(bedtime.distraction_locked(armed, at(20, 30), []))
+        self.assertTrue(bedtime.distraction_locked(armed, at(23, 59), []))
+        self.assertTrue(bedtime.distraction_locked(armed, at(3, 59, day=22), []))
+        self.assertFalse(bedtime.distraction_locked(armed, at(4, 0, day=22), []))
+
+    def test_day_off_locks_at_its_later_block(self):
+        friday = bedtime.State(early_date="2026-10-23")
+        self.assertFalse(bedtime.distraction_locked(friday, at(21, 0, day=23), []))
+        self.assertTrue(bedtime.distraction_locked(friday, at(22, 30, day=23), []))
+
+    def test_unarmed_night_and_unreadable_holidays(self):
+        self.assertFalse(bedtime.distraction_locked(bedtime.State(), at(22), []))
+        old = bedtime.State(early_date="2026-10-19")
+        self.assertFalse(bedtime.distraction_locked(old, at(2), []))
+        armed = bedtime.State(early_date=TODAY)
+        self.assertTrue(bedtime.distraction_locked(armed, at(20, 30), None))
+
+
 class HoursArgTests(unittest.TestCase):
     def test_rejects_out_of_range(self):
         with self.assertRaises(ValueError):

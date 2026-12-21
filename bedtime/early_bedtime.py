@@ -33,6 +33,8 @@ DAY_OFF_BEDTIME = 23
 # Early block, an hour before the regular downtime cron for that night.
 BLOCK_AT = {WEEKDAY_BEDTIME: (20, 30), DAY_OFF_BEDTIME: (22, 30)}
 REGULAR_BLOCK_AT = {WEEKDAY_BEDTIME: (21, 30), DAY_OFF_BEDTIME: (23, 30)}
+# The cron that allows the afternoon list again (4:02am, or 4:05am on weekends).
+MORNING_ALLOW_HOUR = 4
 DOWNTIME = Path(__file__).resolve().parent.parent / "pihole" / "downtime.py"
 
 ASLEEP_KEYS = {
@@ -359,6 +361,26 @@ def status_label(state: State, today: str, holidays: list[str] | None) -> str:
     if state.early_date == today:
         return "early"
     return "normal"
+
+
+def distraction_locked(state: State, now: datetime, holidays: list[str] | None) -> bool:
+    """True from tonight's early block time until the 4am allow cron.
+
+    ``one-hour-of-distraction`` refuses to run while this holds. An unreadable
+    holiday list falls back to the weekday block time, the earlier one.
+    """
+    today = now.date()
+    if state.early_date == today.isoformat():
+        hour = bedtime_hour(state.early_date, holidays or [])
+        return block_due(hour, now)
+    yesterday = (today - timedelta(days=1)).isoformat()
+    return state.early_date == yesterday and now.hour < MORNING_ALLOW_HOUR
+
+
+def distraction_locked_now() -> bool:
+    """Read Cabinet and decide whether the distraction hour is off tonight."""
+    cab = _cabinet()
+    return distraction_locked(load_state(cab), _now(), load_holidays(cab))
 
 
 def remind_notes(hours: float, hour: int = WEEKDAY_BEDTIME) -> str:
