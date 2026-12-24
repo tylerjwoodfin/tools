@@ -31,8 +31,9 @@ Borg stores these under a **random** `/tmp/tmp.XXXXXX/` path in the archive. Sea
 | `crontab.txt` | User crontab | `crontab crontab.txt` |
 | `etc-cloudflared/` | `/etc/cloudflared/` | `/etc/cloudflared/` |
 | `root-config-rustdesk/` | `/root/.config/rustdesk/` | `/root/.config/rustdesk/` |
+| `opengym-data/` | `docker/opengym/data/` (via `docker cp`) | `docker/opengym/data/`, owned by root |
 
-Staging requires sudo helpers installed via `install-stage-cloudflared-sudo.sh`. If staging failed at backup time, warnings appear in cabinet logs under `~/.cabinet/log/borg-errors/`.
+Staging `/etc/cloudflared` and `/root/.config/rustdesk` requires sudo helpers installed via `install-stage-cloudflared-sudo.sh`. If staging failed at backup time, warnings appear in cabinet logs under `~/.cabinet/log/borg-errors/`.
 
 ## Pre-export artifacts (under `~/git/docker/...`)
 
@@ -64,6 +65,9 @@ Notable excludes from `main.sh`:
 - `docker/vaultwarden/data/db.sqlite3*`
 - `docker/rustdesk/data/db_v2.sqlite3*`
 - `docker/uptime-kuma/data/mariadb`
+- Game images under `syncthing/roms` (`.iso`, `.nsp`, `.zip`, etc.; saves, save states and other files are kept)
+- `docker/opengym/data` (only when staged as `opengym-data/`)
+- `docker/reolink-ftp/pure-ftpd/data/pureftpd.pdb` (the container rebuilds it from `pureftpd.passwd`)
 - Live Pi-hole `etc-pihole` trees (use `pihole-etc.tar.gz` instead)
 - `--exclude-caches`
 

@@ -38,4 +38,5 @@ Your Cabinet settings file should look like this, at a minimum:
 
 ## usage
 - add to crontab as necessary
+- if Amazon returns a captcha page, the script retries with a new session, then logs one warning and stops until the next run
 - email is sent if price is below threshold
