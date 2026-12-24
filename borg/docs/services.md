@@ -115,6 +115,20 @@ docker compose up -d
 
 ---
 
+## openGym
+
+| Export | staged `opengym-data/` (under the archive's random `/tmp/tmp.*/` path) |
+
+```bash
+cd ~/git/docker/opengym
+docker compose stop api
+sudo cp -a <extracted>/opengym-data/. data/
+sudo chown -R root:root data
+docker compose up -d
+```
+
+---
+
 ## Pi-hole
 
 | Export | `pihole/cloud/pihole-backup/pihole-etc.tar.gz` (and `rainbow/` stack if used) |

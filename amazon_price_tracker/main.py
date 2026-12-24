@@ -6,11 +6,16 @@ see README.md for more information
 
 from typing import List, Optional, TypedDict
 import re
+import time
 from bs4 import BeautifulSoup  # type: ignore # pylint: disable=import-error
 import requests
 from cabinet import Cabinet, Mail
 
 cabinet = Cabinet()
+
+# Amazon sometimes serves a captcha page; a new session a little later often gets through.
+FETCH_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 60
 
 AMAZON_HEADERS = {
     "User-Agent": (
@@ -26,6 +31,11 @@ AMAZON_HEADERS = {
     "Sec-Fetch-Site": "none",
     "Sec-Fetch-User": "?1",
 }
+
+class AmazonBlockedError(Exception):
+    """
+    raised when amazon returns a captcha page instead of the product
+    """
 
 class AmazonTrackerItem(TypedDict):
     """
@@ -68,6 +78,7 @@ def get_page_content(url: str, session: requests.Session) -> Optional[str]:
     :param url: the url of the amazon product page
     :param session: a warmed-up requests session
     :return: the html content if successful, None otherwise
+    :raises AmazonBlockedError: if amazon returns a captcha page
     """
     asin = extract_asin(url)
     product_url = f"https://www.amazon.com/dp/{asin}" if asin else url
@@ -77,12 +88,33 @@ def get_page_content(url: str, session: requests.Session) -> Optional[str]:
         response.raise_for_status()
         html_content = response.text
         if len(html_content) < 20000 and "captcha" in html_content.lower():
-            cabinet.log(f"Amazon returned a captcha page for {product_url}", level="warn")
-            return None
+            raise AmazonBlockedError(product_url)
         return html_content
     except requests.RequestException as e:
         cabinet.log(f"Error fetching the page content for {product_url}: {e}", level="warn")
         return None
+
+def fetch_with_retry(
+    url: str, session: requests.Session
+) -> tuple[Optional[str], requests.Session]:
+    """
+    fetches a product page, retrying with a new session when amazon returns a captcha page
+
+    :param url: the url of the amazon product page
+    :param session: the session to try first
+    :return: the html content (None on request failure) and the session to use next
+    :raises AmazonBlockedError: if every attempt returns a captcha page
+    """
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        try:
+            return get_page_content(url, session), session
+        except AmazonBlockedError:
+            if attempt == FETCH_ATTEMPTS:
+                raise
+            cabinet.log(f"Amazon returned a captcha page (attempt {attempt}); retrying")
+            time.sleep(RETRY_DELAY_SECONDS)
+            session = create_amazon_session()
+    raise AmazonBlockedError(url)
 
 def parse_price_text(price_text: str) -> Optional[float]:
     """
@@ -195,7 +227,15 @@ def main() -> None:
             cabinet.log(f"Missing price or url in amazon_tracker: {item}")
             continue
 
-        html_content = get_page_content(url, session)
+        try:
+            html_content, session = fetch_with_retry(url, session)
+        except AmazonBlockedError as e:
+            cabinet.log(
+                f"Amazon returned a captcha page {FETCH_ATTEMPTS} times for {e}; "
+                "skipping remaining price checks today",
+                level="warn",
+            )
+            break
         if not html_content:
             continue
 

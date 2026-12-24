@@ -301,6 +301,23 @@ else
             debug "Skipping /root/.config/rustdesk (does not exist)"
         fi
 
+        # openGym data (db, passkey and session secrets) is root:root 0600. docker cp writes a copy owned
+        # by this user. The live dir is excluded only if staging worked, so a failure stays visible.
+        OPENGYM_DATA="$HOME/git/docker/opengym/data"
+        OPENGYM_STAGED="$CRONTAB_TMP_DIR/opengym-data"
+        OPENGYM_EXCLUDE=""
+        if [ -d "$OPENGYM_DATA" ] && command -v docker >/dev/null 2>&1; then
+            if docker cp opengym-api:/data "$OPENGYM_STAGED" >/dev/null 2>&1 \
+                && [ -s "$OPENGYM_STAGED/db.json" ]; then
+                add_backup_path "$OPENGYM_STAGED"
+                OPENGYM_EXCLUDE="sh:**/docker/opengym/data"
+                debug "Staged openGym data for Borg backup"
+            else
+                rm -rf "$OPENGYM_STAGED" 2>/dev/null
+                warning "Could not stage openGym data; its database and secrets are missing from archive."
+            fi
+        fi
+
         # Export Immich database for backup (pg_dump - postgres data dir has restrictive perms)
         IMMICH_DIR="$HOME/git/docker/immich"
         IMMICH_BACKUP_DIR="$IMMICH_DIR/database-backup"
@@ -510,9 +527,12 @@ else
         # docker/rustdesk/data db_v2.sqlite3* : use hot snapshot in database-backup/ instead
         # docker/rustdesk/data/.config : root:root 0600 (hbbs); causes Borg rc 1 / skipped
         #   rainbow replicate. Service config is staged from /root/.config/rustdesk instead.
+        # docker/reolink-ftp pureftpd.pdb: root:root 0600; the container rebuilds it from pureftpd.passwd
+        # syncthing/roms: skip game images by extension; saves, states and anything unrecognised are kept.
+        #   .bin is skipped only directly under ps2/, because PSP saves include SECURE.BIN.
         # Capture both stdout and stderr - stdout has "E path" lines for skipped files
         # (Borg --list sends file listing to stdout, errors/warnings to stderr)
-        # Staged paths: crontab temp dir may include etc-cloudflared, root-config-rustdesk.
+        # Staged paths: crontab temp dir may include etc-cloudflared, root-config-rustdesk, opengym-data.
         "$BORG_CMD" create                         \
             --verbose                       \
             --filter AME                    \
@@ -543,6 +563,10 @@ else
             --exclude 'sh:**/docker/rustdesk/data/db_v2.sqlite3-wal' \
             --exclude 'sh:**/docker/rustdesk/data/db_v2.sqlite3-shm' \
             --exclude 'sh:**/docker/rustdesk/data/.config' \
+            --exclude 'sh:**/docker/reolink-ftp/pure-ftpd/data/pureftpd.pdb' \
+            ${OPENGYM_EXCLUDE:+--exclude "$OPENGYM_EXCLUDE"} \
+            --exclude 're:(?i)/syncthing/roms/.*\.(nsp|nup|nsz|xci|iso|cso|chd|cci|cia|3ds|nds|gba|gbc|gb|nes|sfc|smc|z64|n64|zip|7z)$' \
+            --exclude 're:(?i)/syncthing/roms/ps2/[^/]*\.bin$' \
             --exclude 'sh:**/etc-pihole/cli_pw'     \
             --exclude 'sh:**/etc-pihole/logrotate'  \
             --exclude 're:etc-pihole'               \
