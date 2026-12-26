@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Unit tests for local duplicate identity and genre membership (TJW-334)."""
+"""Unit tests for local matching, genre membership (TJW-334) and song warnings."""
+# pylint: disable=missing-function-docstring,protected-access
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from main import PlaylistData, PlaylistTrackRef, SpotifyAnalyzer, Track
 
@@ -64,6 +67,7 @@ class TestGenreAssignmentNoPolicing(unittest.TestCase):
     def setUp(self):
         self.analyzer = object.__new__(SpotifyAnalyzer)
         self.analyzer._genre_cache = {}
+        self.analyzer._song_issues = {}
         self.analyzer.cab = FakeCab()
         self.analyzer.VALID_GENRES = SpotifyAnalyzer.VALID_GENRES
         self.analyzer.playlist_data = [
@@ -177,10 +181,95 @@ class TestGenreAssignmentNoPolicing(unittest.TestCase):
         self.analyzer.main_tracks = [track]
 
         self.analyzer._validate_genre_assignments()
+        self.analyzer.report_song_issues()
 
         self.assertTrue(
             any("missing from 'Hip-Hop and Rap'" in msg for _, msg in self.analyzer.cab.msgs)
         )
+
+
+class TestOneWarningPerSong(unittest.TestCase):
+    """All problems with a song are combined into a single warning."""
+
+    URL = "https://open.spotify.com/track/5hMvSN0b78HpZIWxU8MnxA"
+
+    def setUp(self):
+        self.analyzer = object.__new__(SpotifyAnalyzer)
+        self.analyzer.cab = FakeCab()
+        self.analyzer._song_issues = {}
+        self.analyzer._unplayable_tracks = []
+        self.analyzer.playlist_data = []
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.analyzer.MUSIC_DIR = Path(tmp.name)
+        (self.analyzer.MUSIC_DIR / "Other - Someone.mp3").touch()
+
+    def block(self, playlist, name="Desert", artist="T-DX", url=URL):
+        self.analyzer._report_unplayable_track(
+            playlist,
+            {
+                "name": name,
+                "artists": [{"name": artist}],
+                "external_urls": {"spotify": url},
+                "restrictions": {"reason": "market"},
+            },
+            "is_playable=false",
+        )
+
+    def warnings(self):
+        self.analyzer.report_song_issues()
+        return [msg for level, msg in self.analyzer.cab.msgs if level == "warning"]
+
+    def test_several_playlists_and_checks_give_one_warning(self):
+        self.block("Chill and Lofi")
+        self.block("Rock")
+        ref = PlaylistTrackRef(self.URL, "Desert", "T-DX", "")
+        self.analyzer._check_playlist_subset(
+            PlaylistData("Rock", [self.URL], None, [ref]), PlaylistData("Tyler Radio", [])
+        )
+        warnings = self.warnings()
+        self.assertEqual(len(warnings), 1)
+        for text in (
+            "'Desert' by T-DX",
+            "market restriction",
+            "listed in Chill and Lofi, Rock",
+            "no local copy found",
+            "in Rock but missing from Tyler Radio",
+        ):
+            self.assertIn(text, warnings[0])
+
+    def test_different_songs_are_not_merged(self):
+        self.block("Rock")
+        self.block("Rock", name="Desert", url="https://open.spotify.com/track/abc")
+        self.assertEqual(len(self.warnings()), 2)
+
+    def test_removed_playlist_is_ignored(self):
+        self.block("Removed")
+        self.assertEqual(self.warnings(), [])
+
+    def test_local_file_available(self):
+        (self.analyzer.MUSIC_DIR / "Desert - T-DX.mp3").touch()
+        self.block("Rock")
+        self.assertIn("local file available (Desert - T-DX.mp3)", self.warnings()[0])
+
+    def test_local_copy_in_playlist(self):
+        local = PlaylistTrackRef("spotify:local:T-DX::Desert:103", "Desert", "T-DX", "", True)
+        self.analyzer.playlist_data = [PlaylistData("Tyler Radio", [], None, [local])]
+        self.block("Rock")
+        self.assertIn("local copy already in Tyler Radio", self.warnings()[0])
+
+    def test_other_artist_is_not_a_local_copy(self):
+        local = PlaylistTrackRef("spotify:local:Hole::Desert:103", "Desert", "Hole", "", True)
+        self.analyzer.playlist_data = [PlaylistData("Tyler Radio", [], None, [local])]
+        self.block("Rock")
+        self.assertIn("no local copy found", self.warnings()[0])
+
+    def test_untitled_song_and_null_entry(self):
+        self.block("Rock", name="", artist="")
+        self.analyzer._report_unplayable_track("Pop", None, "null track entry")
+        warnings = self.warnings()
+        self.assertEqual(len(warnings), 2)
+        self.assertTrue(all("'(unknown)'" in msg for msg in warnings))
 
 
 if __name__ == "__main__":

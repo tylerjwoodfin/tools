@@ -101,6 +101,19 @@ class PlaylistData:
     track_refs: List[PlaylistTrackRef] = field(default_factory=list)
 
 
+@dataclass
+class SongIssue:
+    """Everything wrong with one song, reported as a single warning."""
+
+    name: str = ""
+    artist: str = ""
+    url: str = ""
+    is_local: bool = False
+    unplayable_reason: str = ""
+    unplayable_in: List[str] = field(default_factory=list)
+    problems: List[str] = field(default_factory=list)
+
+
 class SpotifyAnalyzer:
     """Handles Spotify playlist analysis and backup."""
 
@@ -120,6 +133,10 @@ class SpotifyAnalyzer:
     # ISO 3166-1 alpha-2 market for track relinking / is_playable checks
     MARKET = "US"
 
+    # Where local copies of songs live (files named "Title - Artist.ext")
+    MUSIC_DIR = Path.home() / "syncthing" / "music"
+    AUDIO_EXTENSIONS = {".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac"}
+
     def __init__(self, cabinet: Cabinet):
         self.cab = cabinet
         self.logger = self._setup_logging()
@@ -137,6 +154,7 @@ class SpotifyAnalyzer:
         self._genre_cache: Dict[str, str] = {}  # Cache spotify_url/local key -> genre
         self._pending_classifications: List[Tuple[Track, str]] = []  # Tracks needing classification
         self._unplayable_tracks: List[Dict[str, str]] = []
+        self._song_issues: Dict[str, SongIssue] = {}
 
         # Register cleanup function to run on exit
         atexit.register(self._cleanup_oauth_port)
@@ -714,13 +732,121 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
         """True when this is the Removed graveyard playlist (not worth unplayable alerts)."""
         return (playlist_name or "").strip().lower() == "removed"
 
+    def _song_issue(
+        self, key: str, name: str = "", artist: str = "", album: str = "", is_local: bool = False
+    ) -> SongIssue:
+        """Get or create the issue record for a song.
+
+        Catalog songs are keyed by track ID, local files by title + artist + album,
+        so problems found by different checks land on the same record.
+        """
+        if is_local:
+            issue_key = self._local_genre_key(name, artist, album)
+        else:
+            issue_key = self._extract_track_id(key) or key
+        issue = self._song_issues.setdefault(issue_key, SongIssue(is_local=is_local))
+        issue.name = issue.name or name
+        issue.artist = issue.artist or artist
+        if not is_local:
+            issue.url = issue.url or key
+        return issue
+
+    def _add_song_problem(self, ref: PlaylistTrackRef, problem: str) -> None:
+        """Record a problem for the song behind a playlist entry."""
+        issue = self._song_issue(ref.key, ref.name, ref.artist, ref.album, ref.is_local)
+        if problem not in issue.problems:
+            issue.problems.append(problem)
+
+    @staticmethod
+    def _fold(text: str) -> str:
+        """Reduce text to lowercase letters and digits for loose comparisons."""
+        return re.sub(r"[\W_]+", "", (text or "").casefold())
+
+    def _index_music_files(self) -> Dict[str, Path]:
+        """Map folded file stems to paths for every audio file in MUSIC_DIR."""
+        return {
+            self._fold(path.stem): path
+            for path in self.MUSIC_DIR.rglob("*")
+            if path.suffix.lower() in self.AUDIO_EXTENSIONS and not path.name.startswith(".")
+        }
+
+    def _describe_local_copy(self, issue: SongIssue, music_files: Dict[str, Path]) -> str:
+        """Say whether an unplayable song has a local replacement, and what to do next."""
+        title, artist = self._fold(issue.name), self._fold(issue.artist)
+        if not title:
+            return "song details unavailable from Spotify"
+
+        # A local entry without an artist can only be matched by title, so call it possible
+        exact: List[str] = []
+        possible: List[str] = []
+        for playlist in self.playlist_data:
+            if self._is_removed_playlist(playlist.name):
+                continue
+            for ref in playlist.track_refs:
+                if not ref.is_local or self._fold(ref.name) != title:
+                    continue
+                ref_artist = self._fold(ref.artist)
+                if ref_artist and ref_artist == artist:
+                    exact.append(playlist.name)
+                elif not ref_artist or not artist:
+                    possible.append(playlist.name)
+        if exact:
+            names = ", ".join(dict.fromkeys(exact))
+            return f"local copy already in {names}; remove the blocked version"
+        if possible:
+            names = ", ".join(dict.fromkeys(possible))
+            return f"possible local copy (same title) in {names}"
+
+        path = music_files.get(title + artist) if artist else None
+        if path:
+            return (
+                f"local file available ({path.relative_to(self.MUSIC_DIR)}); "
+                "add it in the Spotify app"
+            )
+        if not music_files:
+            return f"no local copy in playlists ({self.MUSIC_DIR} not checked)"
+        return "no local copy found"
+
+    def report_song_issues(self) -> None:
+        """Log one warning per song, combining every problem found during the run."""
+        if not self._song_issues:
+            self.cab.log("SPOTIFY - No song issues found", level="info")
+            return
+
+        has_unplayable = any(issue.unplayable_in for issue in self._song_issues.values())
+        music_files = self._index_music_files() if has_unplayable else {}
+
+        for issue in self._song_issues.values():
+            label = f"'{issue.name or '(unknown)'}'"
+            if issue.artist:
+                label += f" by {issue.artist}"
+            if issue.is_local:
+                label += " (local file)"
+            elif issue.url:
+                label += f" ({issue.url})"
+
+            status: List[str] = []
+            if issue.unplayable_in:
+                status.append(
+                    f"unplayable in {self.MARKET} ({issue.unplayable_reason}), "
+                    f"listed in {', '.join(issue.unplayable_in)}"
+                )
+                status.append(self._describe_local_copy(issue, music_files))
+            status.extend(issue.problems)
+            self.cab.log(f"SPOTIFY - {label}: {'; '.join(status)}", level="warning")
+
+        self.cab.log(
+            f"SPOTIFY - Found issues with {len(self._song_issues)} song(s)", level="info"
+        )
+        self._song_issues.clear()
+
     def _report_unplayable_track(
         self,
         playlist_name: str,
         track: Optional[Dict] = None,
         reason: str = "unplayable",
     ) -> None:
-        """Log and record a track that is unplayable in the configured market.
+        """Record a track that is unplayable in the configured market.
 
         The Removed playlist is skipped: unplayable tracks there are expected.
         """
@@ -739,12 +865,9 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
             detail = reason
             if restriction_reason:
                 detail = f"{reason}; restrictions.reason={restriction_reason}"
-            label = f"'{name}' by {artist}" if artist else f"'{name}'"
-            if url:
-                label = f"{label} ({url})"
-            message = (
-                f"SPOTIFY - Unplayable track in {playlist_name} "
-                f"(market={self.MARKET}): {label} [{detail}]"
+            issue = self._song_issue(url or name, track.get("name") or "", artist)
+            issue.unplayable_reason = (
+                f"{restriction_reason} restriction" if restriction_reason else reason
             )
             record = {
                 "playlist": playlist_name,
@@ -754,10 +877,10 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
                 "reason": detail,
             }
         else:
-            message = (
-                f"SPOTIFY - Unplayable track in {playlist_name} "
-                f"(market={self.MARKET}): null track entry [{reason}]"
-            )
+            # No song details to merge on, so group these by playlist
+            issue = self._song_issue(f"null:{playlist_name}")
+            issue.url = ""
+            issue.unplayable_reason = reason
             record = {
                 "playlist": playlist_name,
                 "name": "",
@@ -766,7 +889,8 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
                 "reason": reason,
             }
 
-        self.cab.log(message, level="warning")
+        if playlist_name not in issue.unplayable_in:
+            issue.unplayable_in.append(playlist_name)
         self._unplayable_tracks.append(record)
 
     def _check_duplicates(
@@ -793,11 +917,8 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
             local_groups.setdefault(identity, []).append(ref)
         for identity, group in local_groups.items():
             if len(group) > 1:
-                label = f"'{group[0].name}' by {group[0].artist} [{group[0].album}]"
-                self.cab.log(
-                    f"SPOTIFY - Duplicate local file in {playlist_name}: {label} "
-                    f"appears {len(group)} times (title+artist+album)",
-                    level="warning",
+                self._add_song_problem(
+                    group[0], f"appears {len(group)} times in {playlist_name}"
                 )
 
         # Catalog duplicates: URL / track ID
@@ -817,6 +938,15 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
         if not duplicates:
             return
 
+        refs_by_id = {self._extract_track_id(ref.key): ref for ref in refs if not ref.is_local}
+
+        def flag_duplicate(track_id: str, count: int, error: str) -> None:
+            url = url_to_id_map.get(track_id, track_id)
+            ref = refs_by_id.get(track_id) or PlaylistTrackRef(url, "", "", "")
+            self._add_song_problem(
+                ref, f"appears {count} times in {playlist_name} (removal failed: {error})"
+            )
+
         oauth_client = None
         try:
             oauth_client = self._initialize_oauth_client()
@@ -829,12 +959,7 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
                 level="warning",
             )
             for track_id, count in duplicates.items():
-                url = url_to_id_map.get(track_id, track_id)
-                self.cab.log(
-                    f"SPOTIFY - Duplicate found in {playlist_name}: {url} "
-                    f"appears {count} times (removal failed)",
-                    level="warning",
-                )
+                flag_duplicate(track_id, count, "no Spotify login")
             return
 
         for track_id, count in duplicates.items():
@@ -855,11 +980,7 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
                     level="info",
                 )
             except Exception as e:
-                self.cab.log(
-                    f"SPOTIFY - Failed to remove duplicate {url} from "
-                    f"{playlist_name}: {str(e)}",
-                    level="warning",
-                )
+                flag_duplicate(track_id, count, str(e))
 
     def _process_tracks(
         self, tracks: Dict, playlist_name: str, playlist_index: int, total_tracks: int
@@ -936,7 +1057,7 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
                 release_date = album_obj.get("release_date")
                 if release_date:
                     try:
-                        year = int(str(release_date).split("-")[0])
+                        year = int(str(release_date).split("-", maxsplit=1)[0])
                         self.song_years.append(year)
                     except ValueError:
                         self.cab.log(
@@ -1126,9 +1247,9 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
         unplayable_count = len(self._unplayable_tracks)
         if unplayable_count:
             self.cab.log(
-                f"SPOTIFY - Found {unplayable_count} unplayable track(s) "
+                f"SPOTIFY - Found {unplayable_count} unplayable playlist entries "
                 f"in market={self.MARKET}",
-                level="warning",
+                level="info",
             )
         else:
             self.cab.log(
@@ -1149,7 +1270,7 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
     def _dedupe_unplayable_tracks(self) -> List[Dict[str, Any]]:
         """Collapse unplayable records for the primary playlist only (Tyler Radio).
 
-        Other playlists are still logged as warnings during analysis, but
+        Other playlists are still covered by ``report_song_issues``, but
         ``spotify unplayable.json`` is scoped to the main library playlist.
         """
         primary = self._primary_playlist_name()
@@ -1454,10 +1575,8 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
             playlists = sorted({name for name, _ in entries})
             if len(playlists) > 1:
                 ref = entries[0][1]
-                self.cab.log(
-                    f"SPOTIFY - Duplicate local file across genre playlists: "
-                    f"'{ref.name}' by {ref.artist} [{ref.album}] in {playlists}",
-                    level="warning",
+                self._add_song_problem(
+                    ref, f"in more than one genre playlist ({', '.join(playlists)})"
                 )
 
     def _add_track_to_playlist(self, playlist_id: str, track_url: str, playlist_name: str) -> bool:
@@ -1475,7 +1594,7 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
         if not track_id:
             self.cab.log(
                 f"SPOTIFY - Cannot add track to {playlist_name}: invalid URL {track_url}",
-                level="warning",
+                level="info",
             )
             return False
 
@@ -1491,7 +1610,7 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
         except Exception as e:
             self.cab.log(
                 f"SPOTIFY - Failed to add track {track_url} to {playlist_name}: {str(e)}",
-                level="warning",
+                level="info",
             )
             return False
 
@@ -1578,11 +1697,12 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
 
             # Local files: flag only (API cannot add local URIs)
             if track.is_local or not track.spotify_url:
-                label = f"'{track.name}' by {track.artist} [{track.album}]"
-                self.cab.log(
-                    f"SPOTIFY - Local file {label} is in Tyler Radio but missing "
-                    f"from '{track.genre}' playlist (cannot add local via API)",
-                    level="warning",
+                self._add_song_problem(
+                    PlaylistTrackRef(
+                        track.local_uri, track.name, track.artist, track.album, is_local=True
+                    ),
+                    f"in {self.playlist_data[0].name} but missing from '{track.genre}' "
+                    "playlist (add it in the Spotify app)",
                 )
                 continue
 
@@ -1609,10 +1729,9 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
                     )
                 )
             else:
-                self.cab.log(
-                    f"SPOTIFY - Warning: Could not add track {track_url} "
-                    f"to '{track.genre}' playlist",
-                    level="warning",
+                self._add_song_problem(
+                    PlaylistTrackRef(track_url, track.name, track.artist, track.album),
+                    f"could not be added to '{track.genre}' playlist",
                 )
 
     def _check_playlist_subset(self, subset: PlaylistData, superset: PlaylistData):
@@ -1630,35 +1749,24 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
             if ref.is_local
         }
 
-        missing = []
-        if subset.track_refs:
-            for ref in subset.track_refs:
-                if ref.is_local:
-                    identity = self._local_identity(ref.name, ref.artist, ref.album)
-                    if identity not in superset_local:
-                        missing.append(
-                            f"local:'{ref.name}' by {ref.artist} [{ref.album}]"
-                        )
-                elif ref.key not in superset_urls:
-                    missing.append(ref.key)
-        else:
-            missing = list(set(subset.tracks) - set(superset.tracks))
-
-        if missing:
-            self.cab.log(
-                f"SPOTIFY - Tracks from {subset.name} missing from {superset.name}: "
-                f"{set(missing)}",
-                level="warning",
-            )
+        refs = subset.track_refs or [
+            PlaylistTrackRef(url, "", "", "") for url in subset.tracks
+        ]
+        for ref in refs:
+            if ref.is_local:
+                found = self._local_identity(ref.name, ref.artist, ref.album) in superset_local
+            else:
+                found = ref.key in superset_urls
+            if not found:
+                self._add_song_problem(ref, f"in {subset.name} but missing from {superset.name}")
 
     def _check_playlist_exclusion(self, excluded: PlaylistData, main_playlist: PlaylistData):
         """Verify that no tracks from excluded appear in main."""
         present = set(excluded.tracks) & set(main_playlist.tracks)
-        if present:
-            self.cab.log(
-                f"SPOTIFY - Removed tracks still present in {main_playlist.name}: {present}",
-                level="warning",
-            )
+        refs_by_key = {ref.key: ref for ref in main_playlist.track_refs}
+        for key in sorted(present):
+            ref = refs_by_key.get(key) or PlaylistTrackRef(key, "", "", "")
+            self._add_song_problem(ref, f"in {excluded.name} but still in {main_playlist.name}")
 
     def _is_git_repo(self, path: Path) -> bool:
         """Check if a path is a Git repository."""
@@ -2853,8 +2961,12 @@ def main():
             analyzer.prepare_git_repo()
 
             # Run analysis and validation
-            analyzer.analyze_playlists()
-            analyzer.validate_playlists()
+            try:
+                analyzer.analyze_playlists()
+                analyzer.validate_playlists()
+            finally:
+                # Report what was found even if a later step fails
+                analyzer.report_song_issues()
 
             # Update the "Last 25 Added" playlist with most recently added tracks
             playlist_update_success = analyzer.update_last_25_added_playlist()
