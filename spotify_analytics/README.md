@@ -15,9 +15,17 @@ Unplayable detection:
 - Playlist fetches use `market=US`.
 - A track is reported when the playlist item's `track` is `null`, or when `is_playable` is explicitly `false`.
 - Empty `available_markets` alone is **not** treated as unplayable (that field is unreliable without a market).
-- Unplayable tracks are logged as warnings; they are not removed automatically.
+- Unplayable tracks are not removed automatically.
 - The **Removed** playlist is never reported (unplayable tracks there are expected).
-- `spotify unplayable.json` (next to `spotify songs.json`) lists **Tyler Radio only** (first Cabinet `spotipy.playlists` entry). Other playlists (except Removed) are still warned about in logs.
+- `spotify unplayable.json` (next to `spotify songs.json`) lists **Tyler Radio only** (first Cabinet `spotipy.playlists` entry). Other playlists (except Removed) are still covered by the log warnings.
+
+Song warnings:
+- Each song with a problem gets **one** warning per run, however many playlists or checks it
+  fails. The message combines everything found, for example:
+  `SPOTIFY - 'Desert' by T-DX (https://...): unplayable in US (market restriction), listed in Tyler Radio, Chill and Lofi; no local copy found`
+- Unplayable songs also say whether a local copy is already in a playlist, is available in
+  `~/syncthing/music` (as `Title - Artist.ext`), or was not found. File length is not checked.
+- Login, playlist and other run-level failures are still logged separately.
 
 List / refresh unplayable tracks (Phase 1):
 
