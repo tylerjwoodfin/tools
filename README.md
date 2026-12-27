@@ -25,5 +25,8 @@
 ## Amazon order (Playwright)
 - [`amazon/`](amazon/) — `amazon <description>` searches Amazon, uses ChatGPT to pick a match, confirms, and places the order. Optional browser server: `~/git/docker/playwright`.
 
+## Tilt Scroll for iPhone
+- [`tilt-browser-userscript-ios/`](tilt-browser-userscript-ios/) — scroll web pages in Safari by tilting your iPhone. A free userscript that doesn't need Cabinet or a computer.
+
 ## See Other READMEs
 - Most folders contain a README that you should check out for more specific information. Happy coding!

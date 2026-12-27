@@ -1,0 +1,16 @@
+{
+  "name": "tilt-browser-userscript-ios",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test 'test/*.test.ts'",
+    "simulator": "node test/server.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}
