@@ -1,5 +1,7 @@
 """Tests for dailystatus Personal Metrics (TJW-316)."""
 
+# pylint: disable=missing-class-docstring,missing-function-docstring
+
 import datetime
 import unittest
 from unittest import mock
@@ -42,9 +44,9 @@ class ParseHelpersTests(unittest.TestCase):
     def test_rainbow_host_from_borg_path(self):
         self.assertEqual(
             rainbow_host_from_borg_path(
-                "ssh://tyler@38.102.87.250:22/~/syncthing-backups-borg-repo"
+                "ssh://user@203.0.113.10:22/~/backups/repo"
             ),
-            "38.102.87.250",
+            "203.0.113.10",
         )
         self.assertIsNone(rainbow_host_from_borg_path("/local/path"))
 
