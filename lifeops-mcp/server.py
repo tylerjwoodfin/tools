@@ -26,7 +26,7 @@ FOODLOG = TOOLS_ROOT / "foodlog" / "main.py"
 MILESTONE = TOOLS_ROOT / "milestone" / "main.py"
 
 _SENSITIVE_RE = re.compile(
-    r"(token|password|secret|passwd|api[_-]?key|auth|credential|private)",
+    r"(token|password|secret|passwd|api[_-]?key|^keys$|auth|credential|private)",
     re.IGNORECASE,
 )
 
@@ -81,7 +81,9 @@ def _redact(value: Any) -> Any:
 
 @mcp.tool()
 def cabinet_get(path: str) -> str:
-    """Get a Cabinet value by space- or dot-separated path (e.g. 'vikunja api_root' or 'quality.cloud').
+    """Get a Cabinet value by space- or dot-separated path.
+
+    Examples: 'vikunja api_root' or 'quality.cloud'.
 
     Sensitive keys (token, password, secret, api_key, auth, …) are redacted in the response.
     """
@@ -162,7 +164,7 @@ def milestone_add(text: str) -> str:
 def _immich_config() -> tuple[str, str]:
     """Return (api_url, api_key) from Cabinet. Never log the key."""
     raw_url = _run([_cabinet_bin(), "--get", "immich", "api_url"])
-    raw_key = _run([_cabinet_bin(), "--get", "immich", "api_key"])
+    raw_key = _run([_cabinet_bin(), "--get", "keys", "immich"])
     url = (raw_url or "").strip().rstrip("/")
     key = (raw_key or "").strip()
     if not url or url.lower().startswith("warning:") or "missing" in url.lower():
@@ -172,16 +174,16 @@ def _immich_config() -> tuple[str, str]:
         )
     if not key or key.lower().startswith("warning:") or "missing" in key.lower():
         raise ValueError(
-            "Cabinet immich.api_key is not set. "
+            "Cabinet keys.immich is not set. "
             "Create an API key in Immich Account Settings, then: "
-            "cabinet --put immich api_key <key>"
+            "cabinet --put keys immich <key>"
         )
     return url, key
 
 
 @mcp.tool()
 def immich_search(query: str, limit: int = 10) -> str:
-    """Search Immich assets by smart/text query. Requires Cabinet immich.api_url and immich.api_key.
+    """Search Immich assets by smart/text query. Requires Cabinet immich.api_url and keys.immich.
 
     Returns a short JSON list of id, type, originalFileName, takenAt (when present).
     """
