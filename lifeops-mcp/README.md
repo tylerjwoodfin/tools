@@ -44,7 +44,7 @@ Restart Cursor (or reload MCP) after editing.
 
 ## Skill
 
-See `~/git/dotfiles/.cursor/skills/life-ops/` (symlinked as `~/.cursor/skills/life-ops`).
+See `~/git/dotfiles/agent-skills/life-ops/` (symlinked into `~/.claude/skills/` and `~/.agents/skills/`).
 
 ## Smoke test
 
