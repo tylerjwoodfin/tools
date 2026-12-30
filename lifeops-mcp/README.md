@@ -1,6 +1,6 @@
 # Life-ops MCP
 
-Stdio [MCP](https://modelcontextprotocol.io/) server that wraps Tyler's personal life-ops CLIs for Cursor (and other MCP clients).
+Stdio [MCP](https://modelcontextprotocol.io/) server that wraps Tyler's personal life-ops CLIs for Claude, Codex, and other MCP clients.
 
 ## Tools
 
@@ -16,7 +16,7 @@ Stdio [MCP](https://modelcontextprotocol.io/) server that wraps Tyler's personal
 
 ```bash
 cd ~/git/tools/lifeops-mcp
-python3 -m venv .venv
+python3 -m venv --system-site-packages .venv   # foodlog and milestone use system packages (cabinet, …)
 .venv/bin/pip install -r requirements.txt
 ```
 
@@ -27,20 +27,15 @@ cabinet --put immich api_url https://immich.tyler.cloud   # your URL
 cabinet --put immich api_key <api-key-from-immich-settings>
 ```
 
-### Cursor `~/.cursor/mcp.json`
+### Register with Claude and Codex
 
-```json
-{
-  "mcpServers": {
-    "life-ops": {
-      "command": "/home/tyler/git/tools/lifeops-mcp/.venv/bin/python",
-      "args": ["/home/tyler/git/tools/lifeops-mcp/server.py"]
-    }
-  }
-}
+```bash
+D=~/git/tools/lifeops-mcp
+claude mcp add --scope user life-ops -e PATH="$PATH" -- $D/.venv/bin/python $D/server.py
+codex mcp add life-ops --env PATH="$PATH" -- $D/.venv/bin/python $D/server.py
 ```
 
-Restart Cursor (or reload MCP) after editing.
+`PATH` is passed so the server can find `cabinet` and `remind` when an editor starts the agent. Start a new agent session afterwards.
 
 ## Skill
 
