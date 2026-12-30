@@ -23,8 +23,8 @@ python3 -m venv --system-site-packages .venv   # foodlog and milestone use syste
 ### Immich (optional)
 
 ```bash
-cabinet --put immich api_url https://immich.tyler.cloud   # your URL
-cabinet --put immich api_key <api-key-from-immich-settings>
+cabinet --put immich api_url http://<immich-host>:2283
+cabinet --put keys immich <api-key-from-immich-settings>
 ```
 
 ### Register with Claude and Codex
