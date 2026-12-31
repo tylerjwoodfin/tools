@@ -32,6 +32,28 @@ path.write_text(json.dumps(cfg, indent=2) + "\n")
 print("reasoning_effort=none")
 PY
 
+echo "==> Default Gemma to a 32,768 context when LM Studio loads it by itself"
+python3 - <<'PY'
+import json
+from pathlib import Path
+KEY = "llm.load.contextLength"
+root = Path.home() / ".lmstudio/.internal/user-concrete-model-default-config"
+paths = sorted(root.glob("*/gemma4-26b/*.json"))
+if not paths:
+    print("no saved LM Studio defaults for gemma4-26b; set the context to 32768 in its model settings")
+for path in paths:
+    cfg = json.loads(path.read_text())
+    fields = cfg.setdefault("load", {}).setdefault("fields", [])
+    field = next((item for item in fields if item.get("key") == KEY), None)
+    if field is None:
+        field = {"key": KEY}
+        fields.append(field)
+    if field.get("value") != 32768:
+        field["value"] = 32768
+        path.write_text(json.dumps(cfg, indent=2))
+    print("contextLength=32768")
+PY
+
 echo "==> Linking local-model plugin"
 "${OPENCLAW}" plugins install --link --force --accept-capabilities "${ROOT}/plugin" || \
   "${OPENCLAW}" plugins install -l --force --accept-capabilities "${ROOT}/plugin"
@@ -81,5 +103,35 @@ launchctl bootout "gui/${UID_NUM}" "${PLIST}" 2>/dev/null || true
 launchctl bootstrap "gui/${UID_NUM}" "${PLIST}"
 launchctl enable "gui/${UID_NUM}/${LABEL}" || true
 
+# llama-server keeps up to 8 GB of old prompts by default. LM Studio has no option
+# for that, but its llama-server inherits this variable from the login session.
+CACHE_RAM_MIB=2048
+ENV_LABEL="com.tyler.lmstudio-env"
+ENV_PLIST="${AGENTS}/${ENV_LABEL}.plist"
+echo "==> Cap the Gemma prompt cache at ${CACHE_RAM_MIB} MiB"
+cat > "${ENV_PLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>${ENV_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/launchctl</string>
+        <string>setenv</string>
+        <string>LLAMA_ARG_CACHE_RAM</string>
+        <string>${CACHE_RAM_MIB}</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>
+EOF
+launchctl bootout "gui/${UID_NUM}" "${ENV_PLIST}" 2>/dev/null || true
+launchctl bootstrap "gui/${UID_NUM}" "${ENV_PLIST}"
+launchctl enable "gui/${UID_NUM}/${ENV_LABEL}" || true
+
+echo "==> If the cache cap is new or changed, quit and reopen LM Studio to apply it."
 echo "==> Done. Restart the gateway so the hook is live:"
 echo "    ${OPENCLAW} gateway restart"
