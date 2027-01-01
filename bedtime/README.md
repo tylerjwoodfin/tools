@@ -41,6 +41,20 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tyler.early-bedtime-
 python3 ~/git/tools/bedtime/shortcuts.py
 ```
 
+## Sleep history
+
+`check` also saves the night to MongoDB for the habit tracker: database `sleep`, collection `nights`, on the same server as Cabinet. Each document is `{_id: "YYYY-MM-DD", hours, source, updated_at}`, where the date is the morning the night ended. A night with no samples has no document.
+
+To fill in past nights, open Health on the iPhone, tap the profile picture, then Export All Health Data. Copy the zip to cloud, outside this repo:
+
+```bash
+python3 ~/git/tools/bedtime/import_health.py ~/export.zip --dry-run
+python3 ~/git/tools/bedtime/import_health.py ~/export.zip
+rm ~/export.zip
+```
+
+It is safe to run again: a night that is already saved is replaced. This repo is public, so health data stays in MongoDB. `.gitignore` covers the export's file names as a backstop.
+
 ## Manual check
 
 ```bash
@@ -54,5 +68,5 @@ python3 ~/git/tools/bedtime/early_bedtime.py apply --dry-run
 ## Tests
 
 ```bash
-cd ~/git/tools/bedtime && python3 -m unittest test_early_bedtime.py
+cd ~/git/tools/bedtime && python3 -m unittest
 ```

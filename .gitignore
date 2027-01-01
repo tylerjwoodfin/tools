@@ -20,3 +20,9 @@ venv/
 *.swo
 *~
 __pycache__/
+
+# Apple Health exports (this repo is public)
+apple_health_export/
+export.zip
+export.xml
+export_cda.xml
