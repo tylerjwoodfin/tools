@@ -10,7 +10,7 @@ the Pi-hole afternoon list blocks an hour before its regular cron (8:30pm
 instead of 9:30pm, or 10:30pm instead of 11:30pm before a day off).
 
 No sleep samples means the watch did not report a night, so the protocol stays
-off.
+off. ``check`` also saves each night to MongoDB (see ``sleep_store.py``).
 """
 
 from __future__ import annotations
@@ -551,6 +551,16 @@ def hours_from_text(text: str, now: datetime) -> float | None:
     return sleep_hours(samples, now)
 
 
+def save_history(night: str, hours: float) -> None:
+    """Keep the night for the habit tracker. A failure never stops the check."""
+    try:
+        import sleep_store  # pylint: disable=import-outside-toplevel  # only check needs Mongo
+
+        sleep_store.save_night(sleep_store.connect(), night, hours, "check")
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # see docstring
+        print(f"sleep history not saved: {type(exc).__name__}", file=sys.stderr)
+
+
 def cmd_check(hours: float | None, dry_run: bool) -> int:
     """Arm early bedtime, or clear it when the night was long enough."""
     cab = _cabinet()
@@ -563,6 +573,8 @@ def cmd_check(hours: float | None, dry_run: bool) -> int:
     if dry_run:
         return 0
     save_state(cab, state_before_remind(previous, plan))
+    if hours is not None:
+        save_history(today, hours)
     if plan.send_remind:
         if plan.hours is None:
             print("reminder skipped: no sleep hours", file=sys.stderr)
