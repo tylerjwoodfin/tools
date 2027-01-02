@@ -44,10 +44,12 @@ def _load_foodlog():
 
 
 def today_iso() -> str:
+    """Today's local date as YYYY-MM-DD."""
     return date.today().isoformat()
 
 
 def pending_is_today() -> bool:
+    """True when today's food nudge is still waiting for a reply."""
     try:
         return PENDING_PATH.read_text(encoding="utf-8").strip() == today_iso()
     except OSError:
@@ -55,15 +57,18 @@ def pending_is_today() -> bool:
 
 
 def set_pending() -> None:
+    """Record that today's food nudge is waiting for a reply."""
     PENDING_PATH.parent.mkdir(parents=True, exist_ok=True)
     PENDING_PATH.write_text(today_iso() + "\n", encoding="utf-8")
 
 
 def nudge_path() -> Path:
+    """File holding the text of the last nudge."""
     return PENDING_PATH.with_name("nudge")
 
 
 def save_nudge(message: str) -> None:
+    """Save the nudge text so a quoted reply can be recognized."""
     path = nudge_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(message.strip() + "\n", encoding="utf-8")
@@ -83,6 +88,7 @@ def quotes_nudge(reply_to: str) -> bool:
 
 
 def clear_pending() -> None:
+    """Stop waiting for a reply to the food nudge."""
     try:
         PENDING_PATH.unlink()
     except FileNotFoundError:
@@ -90,10 +96,12 @@ def clear_pending() -> None:
 
 
 def strip_food_prefix(text: str) -> str:
+    """Remove a leading /food command from a message."""
     return re.sub(r"^\s*/food(?:@\S+)?\s*", "", text.strip(), flags=re.IGNORECASE).strip()
 
 
 def parse_simple(text: str) -> list[dict] | None:
+    """Parse a single 'name calories' message, or None if it is not one."""
     cleaned = strip_food_prefix(text)
     if not cleaned:
         return None
@@ -107,6 +115,7 @@ def parse_simple(text: str) -> list[dict] | None:
 
 
 def looks_like_food(text: str) -> bool:
+    """True when a message reads like food to log."""
     cleaned = strip_food_prefix(text)
     if not cleaned or NOT_FOOD.match(cleaned):
         return False
@@ -116,7 +125,10 @@ def looks_like_food(text: str) -> bool:
         return True
     lowered = cleaned.lower()
     return bool(
-        re.search(r"\b(i had|i ate|for (?:breakfast|lunch|dinner|snack)|calories?|cal\b)\b", lowered)
+        re.search(
+            r"\b(i had|i ate|for (?:breakfast|lunch|dinner|snack)|calories?|cal\b)\b",
+            lowered,
+        )
         or re.search(r"\b\d+\s*cal", lowered)
     )
 
@@ -177,6 +189,7 @@ def _state_lifecycle_busy(text: str) -> bool:
 
 
 def infer_text(prompt: str, model: str | None = None) -> str:
+    """Ask the given model (default INFER_MODEL) for text."""
     return _infer_once(prompt, model or INFER_MODEL)
 
 
@@ -228,6 +241,7 @@ def _infer_once(prompt: str, model: str) -> str:
 
 
 def parse_with_llm(text: str) -> list[dict]:
+    """Extract food items from free text with a model."""
     prompt = f"""Extract food log entries from this message.
 Return ONLY a JSON array of objects: [{{"food": "name", "calories": 123}}]
 Rules:
@@ -261,6 +275,7 @@ Message:
 
 
 def parse_items(text: str) -> list[dict]:
+    """Parse food items, using a model only when the simple form fails."""
     simple = parse_simple(text)
     if simple:
         return simple
@@ -271,29 +286,41 @@ def parse_items(text: str) -> list[dict]:
 
 
 def log_items(items: list[dict]) -> dict:
+    """Save items to foodlog and return that day's status."""
     foodlog = _load_foodlog()
+    log_day = foodlog.default_log_day()  # yesterday before 4am
     for item in items:
-        foodlog.log_food(item["food"], item["calories"])
+        foodlog.log_food(item["food"], item["calories"], log_day)
         foodlog.update_food_lookup(item["food"], item["calories"])
-    status = foodlog.day_status()
+    status = foodlog.day_status(log_day.isoformat())
     return status
 
 
 def format_logged(items: list[dict], status: dict) -> str:
+    """Build the reply listing saved items and the day's total."""
     lines = [f"Logged {item['food']} ({item['calories']} cal)" for item in items]
-    lines.append(f"Today: {status.get('total_calories', 0)} cal")
+    day = status.get("date")
+    label = "Today" if day in (None, today_iso()) else day
+    lines.append(f"{label}: {status.get('total_calories', 0)} cal")
     return "\n".join(lines)
 
 
 def cmd_status() -> dict:
+    """Return today's food log status."""
     return _load_foodlog().day_status()
 
 
 def cmd_handle(text: str, *, force: bool = False, reply_to: str = "") -> dict:
+    """Handle an incoming message, logging it if it is food."""
     cleaned = strip_food_prefix(text)
     if not cleaned:
         status = cmd_status()
-        return {"ok": True, "action": "status", "status": status, "message": json.dumps(status, indent=2)}
+        return {
+            "ok": True,
+            "action": "status",
+            "status": status,
+            "message": json.dumps(status, indent=2),
+        }
     # A reply to some other message (a word quiz, a diary prompt) is about
     # that message, so the open nudge does not claim it.
     replying_elsewhere = bool((reply_to or "").strip()) and not quotes_nudge(reply_to)
@@ -314,7 +341,10 @@ def cmd_handle(text: str, *, force: bool = False, reply_to: str = "") -> dict:
             return {
                 "ok": False,
                 "action": "empty",
-                "message": "I couldn't turn that into a food log. Try `tacos 100` or a short meal list.",
+                "message": (
+                    "I couldn't turn that into a food log. "
+                    "Try `tacos 100` or a short meal list."
+                ),
             }
         return {"ok": True, "action": "not_food", "message": None}
     status = log_items(items)
@@ -339,6 +369,7 @@ def nudge_models() -> list[str]:
 
 
 def fallback_nudge(total: int) -> str:
+    """Nudge text used when no model is available."""
     if total:
         return (
             f"You've logged {total} calories today. "
@@ -370,6 +401,7 @@ def compose_nudge(prompt: str, total: int, infer_fn=None) -> str:
 
 
 def cmd_tick(*, send: bool = True, infer_fn=None, send_fn=None, status: dict | None = None) -> dict:
+    """Send the food nudge unless enough is logged or the day is submitted."""
     if status is None:
         status = _load_foodlog().day_status()
     if status.get("total_calories", 0) >= 1000 or status.get("submitted"):
@@ -386,13 +418,20 @@ Return only the message text."""
     save_nudge(message)
     if send:
         if send_fn is None:
-            from cabinet import telegram as cabinet_telegram
+            from cabinet import (  # pylint: disable=import-outside-toplevel
+                telegram as cabinet_telegram,
+            )
 
             def send_fn(text: str) -> bool:
                 return bool(cabinet_telegram(text, is_quiet=True))
 
         if not send_fn(message):
-            return {"ok": False, "action": "error", "message": None, "error": "telegram send failed"}
+            return {
+                "ok": False,
+                "action": "error",
+                "message": None,
+                "error": "telegram send failed",
+            }
         return {"ok": True, "action": "reminded", "message": None, "sent": message}
     return {"ok": True, "action": "reminded", "message": message, "sent": message}
 
@@ -408,6 +447,7 @@ def _emit(payload: dict, *, as_json: bool) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the food-cli command line."""
     parser = argparse.ArgumentParser(prog="food-cli")
     parser.add_argument("--json", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -415,7 +455,9 @@ def main(argv: list[str] | None = None) -> int:
     handle = sub.add_parser("handle")
     handle.add_argument("text", nargs="?", default="")
     handle.add_argument("--force", action="store_true")
-    handle.add_argument("--reply-to", default="", help="Text of the Telegram message being replied to")
+    handle.add_argument(
+        "--reply-to", default="", help="Text of the Telegram message being replied to"
+    )
     tick = sub.add_parser("tick")
     tick.add_argument("--no-send", action="store_true")
     args = parser.parse_args(argv)

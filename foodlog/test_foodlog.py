@@ -1,5 +1,7 @@
 """Tests for foodlog 2.0 helpers and Mongo store (TJW-245)."""
 
+# pylint: disable=missing-class-docstring,missing-function-docstring
+
 import datetime
 import json
 import unittest
@@ -104,6 +106,102 @@ class FoodlogHelpersTests(unittest.TestCase):
         req = urlopen.call_args[0][0]
         self.assertEqual(req.full_url, "http://loki.example:3100/loki/api/v1/push")
         self.assertEqual(req.get_method(), "POST")
+
+
+class LogDayTests(unittest.TestCase):
+    FRIDAY = datetime.date(2027, 1, 1)
+    SATURDAY = datetime.date(2027, 1, 2)
+
+    def setUp(self):
+        self.store = mock.Mock()
+        self.store.get_lookup.return_value = {}
+        self.store.get_entries.return_value = []
+        self.clock = self._patch("_now")
+        self._patch("get_store", return_value=self.store)
+        self._patch("_ensure_migrated")
+        self._patch("display_daily_calories")
+        self.input = self._start(mock.patch("builtins.input"))
+        self._start(mock.patch("builtins.print"))
+        self.stdin = self._start(mock.patch.object(foodlog.sys, "stdin"))
+        self.stdout = self._start(mock.patch.object(foodlog.sys, "stdout"))
+        self._patch("print_formatted_text")
+        self.set_time(1)
+        self.set_tty(True)
+
+    def _start(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def _patch(self, name, **kwargs):
+        return self._start(mock.patch.object(foodlog, name, **kwargs))
+
+    def set_time(self, hour, minute=0):
+        self.clock.return_value = datetime.datetime(2027, 1, 2, hour, minute)
+
+    def set_tty(self, value):
+        self.stdin.isatty.return_value = value
+        self.stdout.isatty.return_value = value
+
+    def run_main(self, *args):
+        with mock.patch.object(foodlog.sys, "argv", ["foodlog", *args]):
+            foodlog.main()
+        return [call.args[0] for call in self.store.append_entry.call_args_list]
+
+    def test_rollover_is_at_4am(self):
+        self.set_time(3, 59)
+        self.assertEqual(foodlog.default_log_day(), self.FRIDAY)
+        self.set_time(4)
+        self.assertEqual(foodlog.default_log_day(), self.SATURDAY)
+
+    def test_answers(self):
+        for answers, expected in (
+            ([""], self.FRIDAY),
+            (["1"], self.FRIDAY),
+            (["2"], self.SATURDAY),
+            (["3", "2"], self.SATURDAY),
+        ):
+            with self.subTest(answers=answers):
+                self.input.side_effect = answers
+                self.assertEqual(foodlog.choose_log_day(), expected)
+
+    def test_main_saves_to_chosen_day(self):
+        self.input.side_effect = ["2"]
+        self.assertEqual(self.run_main("taco", "100"), ["2027-01-02"])
+
+    def test_no_question_from_4am(self):
+        self.set_time(4)
+        self.assertEqual(self.run_main("taco", "100"), ["2027-01-02"])
+        self.input.assert_not_called()
+
+    def test_no_question_without_terminal(self):
+        self.set_tty(False)
+        self.assertEqual(self.run_main("taco", "100"), ["2027-01-01"])
+        self.input.assert_not_called()
+
+    def test_multiple_foods_ask_once(self):
+        self.input.side_effect = [""]
+        days = self.run_main("taco", "100", "//", "tea", "5")
+        self.assertEqual(days, ["2027-01-01", "2027-01-01"])
+        self.input.assert_called_once()
+
+    def test_yesterday_flag_skips_question(self):
+        yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        days = self.run_main("taco", "100", "//", "tea", "5", "--yesterday")
+        self.assertEqual(days, [yesterday, yesterday])
+        self.input.assert_not_called()
+
+    def test_undo_uses_day_changed_last(self):
+        docs = {
+            "2027-01-01": {"entries": [{}], "updated_at": 2},
+            "2027-01-02": {"entries": [{}], "updated_at": 1},
+        }
+        self.store.get_day.side_effect = docs.get
+        self.store.pop_latest_entry.return_value = {"food": "taco", "calories": 100}
+        foodlog.undo_latest_entry()
+        self.store.pop_latest_entry.assert_called_with("2027-01-01")
+        docs["2027-01-02"]["updated_at"] = 3
+        foodlog.undo_latest_entry()
+        self.store.pop_latest_entry.assert_called_with("2027-01-02")
 
 
 class HealthApiTests(unittest.TestCase):

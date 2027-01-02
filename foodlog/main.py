@@ -29,6 +29,41 @@ FOOD_SUBMITTED_FILE = os.path.join(LOG_DIR, "food_submitted.json")
 
 _MIGRATED = False
 
+# Before this hour, new entries default to the previous day.
+DAY_ROLLOVER_HOUR = 4
+
+
+def _now() -> datetime.datetime:
+    """Current local time (separate so tests can set the clock)."""
+    return datetime.datetime.now()
+
+
+def default_log_day() -> datetime.date:
+    """Day a new entry belongs to: yesterday before 4am, otherwise today."""
+    now = _now()
+    if now.hour < DAY_ROLLOVER_HOUR:
+        return now.date() - datetime.timedelta(days=1)
+    return now.date()
+
+
+def choose_log_day() -> datetime.date:
+    """Return the day to save to, asking before 4am when run in a terminal."""
+    default = default_log_day()
+    today = _now().date()
+    if default == today or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return default
+
+    print("Which day should this save to?\n")
+    print(f"1. {default.strftime('%A, %Y-%m-%d')} (default)")
+    print(f"2. {today.strftime('%A, %Y-%m-%d')}\n")
+    while True:
+        choice = input("Choose 1 or 2: ").strip()
+        if choice in ("", "1"):
+            return default
+        if choice == "2":
+            return today
+        print("Please enter 1 or 2.")
+
 
 def ensure_log_directory() -> None:
     """create log directory if it doesn't exist (legacy export / edit temp)."""
@@ -229,22 +264,28 @@ def sync_all_to_grafana(log_data: dict | None = None) -> int:
     return ok
 
 
-def log_food(food_name: str, calories: int, is_yesterday: bool = False) -> None:
-    """log food entry for today's date."""
+def log_food(
+    food_name: str, calories: int, log_day: datetime.date | None = None
+) -> None:
+    """log food entry for ``log_day`` (defaults to ``default_log_day()``)."""
     _ensure_migrated()
-    today = datetime.date.today().isoformat()
-    if is_yesterday:
-        today = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    log_day = log_day or default_log_day()
 
     calories = normalize_calories(calories)
     food_name_lower = food_name.lower()
-    get_store().append_entry(today, food_name_lower, calories)
+    get_store().append_entry(log_day.isoformat(), food_name_lower, calories)
+    day_note = ""
+    if log_day != _now().date():
+        day_note = f" for {log_day.strftime('%A, %Y-%m-%d')}"
     print_formatted_text(
-        HTML(f"<green>Logged:</green> {food_name} <yellow>({calories} cal)</yellow>")
+        HTML(
+            f"<green>Logged:</green> {food_name} "
+            f"<yellow>({calories} cal)</yellow>{day_note}"
+        )
     )
 
     if globals().get("_is_last_main_call", False):
-        display_daily_calories()
+        display_daily_calories(log_day)
 
 
 def update_food_lookup(food_name: str, calories: int) -> None:
@@ -379,7 +420,7 @@ def get_calories(food_name: str, lookup_data: dict) -> int:
 
 def query_chatgpt(food_name: str) -> str:
     """Query ChatGPT for the calorie count of a food item."""
-    from tyler_python_helpers import ChatGPT
+    from tyler_python_helpers import ChatGPT  # pylint: disable=import-outside-toplevel
 
     query = f"What is the calorie count of {food_name}? \
         Only output your best guess as a number, no other text."
@@ -403,7 +444,7 @@ food2: healthy
 food3: junk
 """
 
-    from tyler_python_helpers import ChatGPT
+    from tyler_python_helpers import ChatGPT  # pylint: disable=import-outside-toplevel
 
     response = ChatGPT().query(prompt)
 
@@ -555,8 +596,12 @@ def submit_day(day: str | None = None) -> None:
     display_daily_calories(datetime.date.fromisoformat(day))
 
 
-def main() -> None:
-    """parse command-line arguments and log food entry."""
+def main(log_day: datetime.date | None = None) -> None:
+    """parse command-line arguments and log food entry.
+
+    ``log_day`` is set when one ``//`` command logs several foods, so the day is
+    only asked for once.
+    """
     is_yesterday = False
 
     if len(sys.argv) < 2:
@@ -636,6 +681,10 @@ def main() -> None:
         full_command = " ".join(sys.argv[1:])
         if "//" in full_command:
             commands = [cmd.strip() for cmd in full_command.split("//")]
+            if is_yesterday:
+                log_day = datetime.date.today() - datetime.timedelta(days=1)
+            else:
+                log_day = choose_log_day()
             for i, cmd in enumerate(commands):
                 globals()["_is_last_main_call"] = i == len(commands) - 1
 
@@ -643,7 +692,7 @@ def main() -> None:
                 original_argv = sys.argv.copy()
                 sys.argv = [sys.argv[0]] + cmd_args
                 try:
-                    main()
+                    main(log_day)
                 finally:
                     sys.argv = original_argv
             return
@@ -659,7 +708,12 @@ def main() -> None:
         else:
             calories = int(calories)
 
-        log_food(food_name, calories, is_yesterday)
+        if is_yesterday:
+            log_day = datetime.date.today() - datetime.timedelta(days=1)
+        elif log_day is None:
+            log_day = choose_log_day()
+
+        log_food(food_name, calories, log_day)
         update_food_lookup(food_name, calories)
 
     except ValueError as e:
@@ -668,12 +722,21 @@ def main() -> None:
 
 
 def undo_latest_entry() -> None:
-    """Remove the latest food entry from today's log."""
+    """Remove the latest food entry from today's log.
+
+    Before 4am, entries may be on either day, so use the one changed last.
+    """
     _ensure_migrated()
     store = get_store()
-    today = datetime.date.today().isoformat()
+    undo_day = _now().date()
+    default = default_log_day()
+    if default != undo_day:
+        days = [(day, store.get_day(day.isoformat())) for day in (default, undo_day)]
+        with_entries = [(day, doc) for day, doc in days if doc and doc.get("entries")]
+        if with_entries:
+            undo_day = max(with_entries, key=lambda item: item[1]["updated_at"])[0]
 
-    removed_entry = store.pop_latest_entry(today)
+    removed_entry = store.pop_latest_entry(undo_day.isoformat())
     if not removed_entry:
         print_formatted_text(HTML("<yellow>No entries to undo for today.</yellow>"))
         return
@@ -683,7 +746,7 @@ def undo_latest_entry() -> None:
     print_formatted_text(
         HTML(f"<green>Removed:</green> {food_name} <yellow>({calories} cal)</yellow>")
     )
-    display_daily_calories()
+    display_daily_calories(undo_day)
 
 
 def edit_food_json() -> None:
