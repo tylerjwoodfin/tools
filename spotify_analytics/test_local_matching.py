@@ -252,6 +252,23 @@ class TestOneWarningPerSong(unittest.TestCase):
         self.block("Rock")
         self.assertIn("local file available (Desert - T-DX.mp3)", self.warnings()[0])
 
+    def test_local_file_named_by_mp3_helper_is_possible(self):
+        for song, filename in (
+            ("Desert", "Desert.mp3"),
+            ("Love Again - Eat More Cake Remix", "Love Again (Remix).mp3"),
+            ("Love Again (Eat More Cake Remix)", "Love Again (Remix).mp3"),
+        ):
+            with self.subTest(song=song):
+                self.analyzer.cab.msgs.clear()
+                (self.analyzer.MUSIC_DIR / filename).touch()
+                self.block("Rock", name=song)
+                self.assertIn(f"possible local file ({filename})", self.warnings()[0])
+
+    def test_original_song_is_not_a_copy_of_its_remix(self):
+        (self.analyzer.MUSIC_DIR / "Desert.mp3").touch()
+        self.block("Rock", name="Desert - Dune Remix")
+        self.assertIn("no local copy found", self.warnings()[0])
+
     def test_local_copy_in_playlist(self):
         local = PlaylistTrackRef("spotify:local:T-DX::Desert:103", "Desert", "T-DX", "", True)
         self.analyzer.playlist_data = [PlaylistData("Tyler Radio", [], None, [local])]

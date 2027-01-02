@@ -762,6 +762,19 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
         """Reduce text to lowercase letters and digits for loose comparisons."""
         return re.sub(r"[\W_]+", "", (text or "").casefold())
 
+    def _mp3_helper_stems(self, title: str) -> List[str]:
+        """Folded file stems the mp3 helper may use: "Title", or "Title (Remix)" for remixes."""
+        base = re.sub(
+            r"\s+-\s[^-]*\bremix\b.*$|\s*[\[(][^)\]]*\bremix\b[^)\]]*[\])]",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        stems = [self._fold(title)]
+        if base != title:
+            stems.append(self._fold(f"{base} (Remix)"))
+        return stems
+
     def _index_music_files(self) -> Dict[str, Path]:
         """Map folded file stems to paths for every audio file in MUSIC_DIR."""
         return {
@@ -803,6 +816,14 @@ IMPORTANT: The array size must exactly match the number of songs provided or the
                 f"local file available ({path.relative_to(self.MUSIC_DIR)}); "
                 "add it in the Spotify app"
             )
+        # These names leave out the artist (and which remix), so the match is unconfirmed
+        for stem in self._mp3_helper_stems(issue.name):
+            path = music_files.get(stem)
+            if path:
+                return (
+                    f"possible local file ({path.relative_to(self.MUSIC_DIR)}); "
+                    "if it is the right song, add it in the Spotify app"
+                )
         if not music_files:
             return f"no local copy in playlists ({self.MUSIC_DIR} not checked)"
         return "no local copy found"

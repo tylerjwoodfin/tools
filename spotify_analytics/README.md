@@ -24,7 +24,8 @@ Song warnings:
   fails. The message combines everything found, for example:
   `SPOTIFY - 'Desert' by T-DX (https://...): unplayable in US (market restriction), listed in Tyler Radio, Chill and Lofi; no local copy found`
 - Unplayable songs also say whether a local copy is already in a playlist, is available in
-  `~/syncthing/music` (as `Title - Artist.ext`), or was not found. File length is not checked.
+  `~/syncthing/music` (as `Title - Artist.ext`, or possibly as `Title.ext` or
+  `Title (Remix).ext`, which is how `mp3` names files), or was not found. File length is not checked.
 - Login, playlist and other run-level failures are still logged separately.
 
 List / refresh unplayable tracks (Phase 1):

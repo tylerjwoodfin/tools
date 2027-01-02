@@ -30,6 +30,12 @@ _STATUS_STYLES = {
 }
 
 
+# The first Docker command after hours idle can take over 15s on rainbow.
+# Kept above the 55s limit in rainbow's pihole-docker wrapper.
+_DOCKER_TIMEOUT_S = 60
+_TIMED_OUT = 124  # exit code used by timeout(1)
+
+
 @dataclass(frozen=True)
 class ScorecardRow:
     """One row in the SRE scorecard table."""
@@ -45,9 +51,7 @@ def _safe_str(value: Any, default: str = "unknown / not configured") -> str:
     return str(value)
 
 
-def parse_quality_updated_at(
-    value: Any, now: datetime.datetime | None = None
-) -> datetime.datetime | None:
+def parse_quality_updated_at(value: Any) -> datetime.datetime | None:
     """Parse ``quality.<host>.updated_at`` (``YYYY-MM-DD HH:MM:SS TZ``)."""
     if not value:
         return None
@@ -108,10 +112,12 @@ def rainbow_host_from_borg_path(raw: str | None) -> str | None:
 
 
 def age_hours(then: datetime.datetime, now: datetime.datetime) -> float:
+    """Hours between two datetimes."""
     return (now - then).total_seconds() / 3600.0
 
 
 def format_age_hours(hours: float) -> str:
+    """Short age text such as '5h ago'."""
     if hours < 1:
         return f"{hours * 60:.0f}m ago"
     if hours < 48:
@@ -158,7 +164,7 @@ def collect_log_issues(cab) -> tuple[list[str], str]:
         return [], "unavailable"
 
 
-def _list_borg_archives(cab, timeout_s: float = 45.0) -> list[str] | None:
+def list_borg_archives(cab, timeout_s: float = 45.0) -> list[str] | None:
     """Return short archive names newest-last, or None if Borg is unavailable."""
     try:
         repo = expand_borg_repo_path(cab.get("keys", "borg", "repo"))
@@ -218,8 +224,29 @@ def _recent_borg_error_files(max_age_days: int = 7) -> list[str]:
     return found
 
 
+def _borg_archive_from_cabinet(cab) -> str | None:
+    """Newest archive recorded by cloud, for hosts that do not hold its Borg repo.
+
+    Returns None when the repo is on this host, so a failed ``borg list`` there is
+    not hidden by an older record.
+    """
+    try:
+        repo = expand_borg_repo_path(cab.get("keys", "borg", "repo"))
+        if repo and os.path.isdir(repo):
+            return None
+        name = cab.get("quality", "cloud", "borg_last_archive")
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    return name if isinstance(name, str) and name else None
+
+
 def check_borg(cab, now: datetime.datetime) -> ScorecardRow:
-    archives = _list_borg_archives(cab)
+    """Age of the newest Borg archive, listed here or recorded by cloud."""
+    archives = list_borg_archives(cab)
+    if archives is None:
+        recorded = _borg_archive_from_cabinet(cab)
+        if recorded:
+            archives = [recorded]
     error_files = _recent_borg_error_files()
     if archives is None:
         detail = "unknown / not configured (borg list unavailable)"
@@ -254,6 +281,7 @@ def check_borg(cab, now: datetime.datetime) -> ScorecardRow:
 
 
 def check_disk_summary(quality_data: dict) -> ScorecardRow:
+    """Free disk space for every host in the quality data."""
     if not isinstance(quality_data, dict) or not quality_data:
         return ScorecardRow("Disk free space", "unknown", "unknown / not configured")
 
@@ -291,15 +319,23 @@ def check_pihole(
             return run_command(cmd)
         try:
             result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=15, check=False
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=_DOCKER_TIMEOUT_S,
+                check=False,
             )
             return result.returncode, result.stdout.strip(), result.stderr.strip()
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        except subprocess.TimeoutExpired as exc:
+            return _TIMED_OUT, "", str(exc)
+        except OSError as exc:
             return 127, "", str(exc)
 
     code, out, _ = _run(
         ["docker", "ps", "--filter", "name=pihole", "--format", "{{.Names}} {{.Status}}"]
     )
+    if code == _TIMED_OUT:
+        return ScorecardRow("Pi-hole", "unknown", "docker did not respond in time")
     if code != 0:
         return ScorecardRow(
             "Pi-hole",
@@ -331,6 +367,7 @@ def check_pihole(
 
 
 def ping_host(hostname: str, timeout_s: int = 3) -> bool:
+    """True when the host answers one ping."""
     try:
         result = subprocess.run(
             ["ping", "-c", "1", f"-W{timeout_s}", hostname],
@@ -366,7 +403,7 @@ def check_rainbow(cab, quality_data: dict, now: datetime.datetime) -> ScorecardR
         status = "unknown"
 
     if isinstance(device, dict):
-        updated = parse_quality_updated_at(device.get("updated_at"), now=now)
+        updated = parse_quality_updated_at(device.get("updated_at"))
         if updated is not None:
             hours = age_hours(updated, now)
             # service_check writes quality.rainbow.updated_at on rainbow
@@ -398,6 +435,7 @@ def check_rainbow(cab, quality_data: dict, now: datetime.datetime) -> ScorecardR
 
 
 def check_spotify(cab, now: datetime.datetime) -> ScorecardRow:
+    """Freshness and totals from the last Spotify analytics run."""
     try:
         stats = cab.get("spotipy") or {}
     except Exception:  # pylint: disable=broad-exception-caught
@@ -444,6 +482,7 @@ def check_spotify(cab, now: datetime.datetime) -> ScorecardRow:
 
 
 def check_warnings_summary(issue_lines: list[str], source: str) -> ScorecardRow:
+    """Count of errors and warnings in the last 24 hours."""
     if source == "unavailable":
         return ScorecardRow(
             "Errors / warnings (24h)",
