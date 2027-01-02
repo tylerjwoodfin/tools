@@ -74,6 +74,19 @@ Exports days to a temp JSON, opens your Cabinet editor, then re-imports into Mon
 foodlog "chicken salad" 500 --yesterday
 ```
 
+### Logging after midnight
+
+Before 4am, entries default to yesterday. In a terminal, `foodlog` asks before saving (press Enter for 1):
+
+```
+Which day should this save to?
+
+1. Friday, 2027-01-01 (default)
+2. Saturday, 2027-01-02
+```
+
+A `//` command asks once for all its foods. `--yesterday` skips the question. Callers without a terminal (OpenClaw, life-ops MCP) save to yesterday without asking. `foodlog undo` removes from whichever of the two days changed last.
+
 ### Apple Health (daily total)
 
 `foodlog-health.service` listens on `192.168.1.101:8754` and returns that day's calorie total (no individual foods):
