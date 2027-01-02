@@ -4,9 +4,13 @@ Service check script to monitor Docker containers, system services, and disk spa
 """
 import subprocess
 import os
+import sys
 from datetime import datetime
 import time
 from cabinet import Cabinet
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "dailystatus"))
+from scorecard import list_borg_archives  # pylint: disable=wrong-import-position
 
 
 def run_command(command):
@@ -96,6 +100,16 @@ def check_dawarich_recent_points():
         return False, f"Invalid response from database: {output}"
 
 
+def record_last_borg_archive(cabinet):
+    """Save cloud's newest Borg archive name for the status email, sent from rainbow"""
+    archives = list_borg_archives(cabinet)
+    if not archives:
+        cabinet.log("✗ Could not read Borg archives", level="error")
+        return
+    cabinet.put("quality", "cloud", "borg_last_archive", archives[-1])
+    cabinet.log(f"✓ Newest Borg archive: {archives[-1]}")
+
+
 def main():
     """Main function to perform comprehensive service check"""
     cabinet = Cabinet()
@@ -105,7 +119,14 @@ def main():
 
     # Check Docker containers only on `cloud` (home server)
     if device_name == "cloud":
-        docker_services = {"immich": "immich", "dawarich": "dawarich", "rustdesk_hbbs": "hbbs", "rustdesk_hbbr": "hbbr"}
+        record_last_borg_archive(cabinet)
+
+        docker_services = {
+            "immich": "immich",
+            "dawarich": "dawarich",
+            "rustdesk_hbbs": "hbbs",
+            "rustdesk_hbbr": "hbbr",
+        }
 
         for service_name, container_name in docker_services.items():
             if check_docker_container(container_name):

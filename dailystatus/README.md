@@ -15,9 +15,9 @@ Fields (missing data → `unknown / not configured`, never crash the email):
 
 | Check | Source |
 |-------|--------|
-| Borg backups | `borg list` on `keys.borg.repo` (+ recent `~/.cabinet/log/borg-errors`) |
+| Borg backups | `borg list` on `keys.borg.repo` (+ recent `~/.cabinet/log/borg-errors`); on hosts without that repo, `quality.cloud.borg_last_archive` from cloud's `quality/service_check.py` |
 | Disk free space | Cabinet `quality.<host>.free_gb` from `quality/service_check.py` |
-| Pi-hole | Local Docker `pihole` container + `pihole status` when available |
+| Pi-hole | Local Docker `pihole` container + `pihole status` when available; waits up to 60s because Docker starts slowly on rainbow |
 | Rainbow | Ping host from `path.rainbow-borg`; `quality.rainbow.updated_at` as “last health check”; uptime when running on rainbow |
 | Spotify analytics | `Checked <age>; <n> songs; avg year <full decimal>.` from `spotipy` |
 | Errors / warnings (24h) | Prefer Cabinet **Loki**; when issues exist, `(source: loki)` links to Grafana Explore |

@@ -30,6 +30,9 @@ Performs comprehensive system health checks.
 - **immich**: Checks if the immich Docker container is running
 - **dawarich**: Checks if the dawarich Docker container is running
 
+**Borg Backups** (on `cloud` device only):
+- Saves the newest archive name to `quality.cloud.borg_last_archive` for the status email
+
 **System Service Monitoring** (on `cloud` device only):
 - **rustdesk**: Checks if the rustdesk system service is active
 

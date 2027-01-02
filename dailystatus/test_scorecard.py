@@ -3,6 +3,7 @@
 # pylint: disable=missing-class-docstring,missing-function-docstring
 
 import datetime
+import subprocess
 import unittest
 from unittest import mock
 
@@ -10,6 +11,7 @@ from scorecard import (
     ScorecardRow,
     _issue_level,
     build_scorecard_rows,
+    check_borg,
     check_pihole,
     check_spotify,
     check_warnings_summary,
@@ -135,6 +137,45 @@ class CheckHelpersTests(unittest.TestCase):
         row = check_pihole(run_command=lambda _cmd: (127, "", "missing"))
         self.assertEqual(row.status, "unknown")
 
+    def test_check_pihole_timeout_is_not_called_missing(self):
+        with mock.patch(
+            "scorecard.subprocess.run", side_effect=subprocess.TimeoutExpired("docker", 60)
+        ) as run:
+            row = check_pihole()
+        self.assertEqual(row.status, "unknown")
+        self.assertIn("did not respond in time", row.detail)
+        self.assertGreater(run.call_args.kwargs["timeout"], 55)
+
+    def check_borg_with(self, *, recorded, repo_is_here, archives=None):
+        cab = mock.Mock()
+        cab.get.side_effect = lambda *keys: {
+            ("keys", "borg", "repo"): "/backups/repo",
+            ("quality", "cloud", "borg_last_archive"): recorded,
+        }.get(keys)
+        with (
+            mock.patch("scorecard.list_borg_archives", return_value=archives),
+            mock.patch("scorecard._recent_borg_error_files", return_value=[]),
+            mock.patch("scorecard.os.path.isdir", return_value=repo_is_here),
+        ):
+            return check_borg(cab, datetime.datetime(2027, 1, 1, 19, 30))
+
+    def test_check_borg_uses_archive_recorded_by_cloud(self):
+        row = self.check_borg_with(recorded="cloud-2027-01-01T03:05:48", repo_is_here=False)
+        self.assertEqual(row.status, "ok")
+        self.assertIn("16h ago", row.detail)
+
+    def test_check_borg_flags_old_record(self):
+        row = self.check_borg_with(recorded="cloud-2026-12-28T03:05:48", repo_is_here=False)
+        self.assertEqual(row.status, "error")
+
+    def test_check_borg_failure_on_repo_host_is_not_hidden(self):
+        row = self.check_borg_with(recorded="cloud-2027-01-01T03:05:48", repo_is_here=True)
+        self.assertEqual(row.status, "unknown")
+
+    def test_check_borg_without_any_data(self):
+        row = self.check_borg_with(recorded=None, repo_is_here=False)
+        self.assertEqual(row.status, "unknown")
+
     def test_warnings_summary(self):
         row = check_warnings_summary(
             ["2026 WARNING foo", "2026 ERROR bar"], "loki"
@@ -228,7 +269,7 @@ class BuildScorecardTests(unittest.TestCase):
         cab.logging_loki_url = ""
         cab.log_query_issues.return_value = []
 
-        with mock.patch("scorecard._list_borg_archives", return_value=None):
+        with mock.patch("scorecard.list_borg_archives", return_value=None):
             with mock.patch(
                 "scorecard.check_pihole",
                 return_value=ScorecardRow(
